@@ -1,6 +1,6 @@
 {
   "name": "sendbin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A self-hosted file host for screenshots, recordings and everything else, with short links and a file browser.",
   "scripts": {
     "test": "node --experimental-strip-types library.test.mjs",

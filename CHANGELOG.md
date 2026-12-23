@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org). Anything you have to do by hand when updating is listed under **Before you update**.
 
+## 1.0.1
+
+- Fixed uploads from ShareX, Flameshot and the shell script stopping after 10 files a day. Keys you already have work again without changes.
+
 ## 1.0.0
 
 The first public version.

@@ -4,7 +4,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { eq } from "drizzle-orm"
 import { itemByShare } from "../db/items"
-import { auth, database } from "../db/runtime"
+import { auth, database, keyUser } from "../db/runtime"
 import { events, items, user } from "../db/schema"
 import { createFilesServer } from "./server"
 
@@ -424,7 +424,10 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
   // A password reset ends every other way in
   const { apikey } = await import("../db/schema")
   const [who] = await database().select().from(user).where(eq(user.email, "fmember@example.org"))
-  await auth()!.api.createApiKey({ body: { name: "Left behind", userId: who.id } })
+  const { key } = await auth()!.api.createApiKey({ body: { name: "Left behind", userId: who.id } })
+  // Upload keys have no daily limit, and neither do ones made while they had
+  await database().update(apikey).set({ rateLimitEnabled: true, rateLimitMax: 10, rateLimitTimeWindow: 86400000 }).where(eq(apikey.referenceId, who.id))
+  for (let i = 0; i < 15; i++) assert.equal(await keyUser("Bearer " + key), who.id)
   const reset = await createLink({ createdBy: owner.id, userId: who.id, days: 1 })
   assert.equal((await acceptLink(reset.split("/").pop()!, { password: "another-password" })).status, 200)
   assert.equal((await database().select().from(apikey).where(eq(apikey.referenceId, who.id))).length, 0)

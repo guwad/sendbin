@@ -30,6 +30,8 @@ export function createAuth(
       apiKey({
         permissions: { defaultPermissions: { files: ["upload"] } },
         enableSessionForAPIKeys: false,
+        // The plugin allows 10 uploads a day per key unless this is off.
+        rateLimit: { enabled: false },
       }),
     ],
     database: drizzleAdapter(db, { provider: "pg", schema }),
