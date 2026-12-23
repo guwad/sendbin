@@ -2,7 +2,7 @@
 name: sendbin
 x-sendbin: &sendbin
   # The finished image. To build your own from this folder, run: docker compose up -d --build
-  image: ${HOST_IMAGE:-sendbin:local}
+  image: ${HOST_IMAGE:-ghcr.io/guwad/sendbin:1}
   restart: unless-stopped
   init: true
   environment:

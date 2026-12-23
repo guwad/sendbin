@@ -25,7 +25,7 @@ You need Docker with Docker Compose.
 
 1. On your server, run `git clone https://github.com/guwad/sendbin.git` and `cd sendbin`.
 2. Copy `.env.example` to `.env` and set `HOST_URL` to the address people will open.
-3. Run `docker compose up -d --build`.
+3. Run `docker compose up -d`. To build the image yourself instead, add `--build`.
 4. Open that address. Create the owner account with the setup code from `docker compose logs sendbin`.
 
 Passwords and secrets are created on first start and kept in `data/secrets`. Invite other people under Profile > Administrator > Users. There you can also let anybody ask for an account, or let anybody make one, for example on a private network such as Tailscale.
@@ -92,7 +92,7 @@ Everybody can bring a ZIP, a folder or a list of short links into their own libr
 
 1. Read **Before you update** in the [changelog](CHANGELOG.md) for every version in between.
 2. Back up.
-3. Replace the files with the new version and run `docker compose up -d --build`.
+3. Run `git pull`, `docker compose pull` and `docker compose up -d`. If you build the image yourself, run `git pull` and `docker compose up -d --build`.
 
 Database updates run by themselves on the first start. They cannot be undone, so going back to an older version means restoring the backup you made with it.
 
