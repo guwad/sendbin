@@ -1,0 +1,8 @@
+@import "../app/style.css";
+@font-face { font-family: Geist; src: url("../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap }
+body { font-family: Geist, system-ui, sans-serif }
+.demoNotice { position: fixed; z-index: 3; right: 14px; bottom: 40px; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 28px); padding: 9px 14px; font-size: 13px; color: var(--n80); background: var(--n8); border: 1px solid var(--n18); border-radius: 10px; box-shadow: 0 8px 30px #0006 }
+.demoNotice :is(a, button) { padding: 0; font: inherit; color: var(--accent-text); background: none; border: 0; cursor: pointer; text-decoration: none; white-space: nowrap }
+.demoNotice :is(a, button):hover { text-decoration: underline }
+.demoNotice.told { inset: 70px 14px auto; width: fit-content; margin: auto; z-index: 100; color: var(--ink); border-color: var(--accent) }
+@media (max-width: 600px) { .demoNotice { left: 14px; justify-content: space-between; font-size: 12px } }

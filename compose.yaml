@@ -1,0 +1,76 @@
+# Sendbin. Set your address in .env, then run: docker compose up -d
+name: sendbin
+x-sendbin: &sendbin
+  # The finished image. To build your own from this folder, run: docker compose up -d --build
+  image: ${HOST_IMAGE:-sendbin:local}
+  restart: unless-stopped
+  init: true
+  environment:
+    # The address people open in their browser.
+    HOST_URL: ${HOST_URL:-http://localhost:3481}
+    # Optional. More domains that may be used in links, separated by commas.
+    HOST_ALLOWED_DOMAINS: ${HOST_ALLOWED_DOMAINS:-}
+    # Optional. A header your proxy always overwrites with the visitor address, such as cf-connecting-ip.
+    HOST_IP_HEADER: ${HOST_IP_HEADER:-}
+    # Optional. An https address that skips your proxy, for ShareX files over the proxy limit.
+    HOST_SHAREX_ORIGIN: ${HOST_SHAREX_ORIGIN:-}
+    # Optional. Only if you run a changed version for others. Where people can get its source code.
+    HOST_SOURCE_URL: ${HOST_SOURCE_URL:-}
+    # Optional. A separate address for shared files, pointed at port 3482.
+    HOST_FILES_URL: ${HOST_FILES_URL:-}
+  volumes:
+    - ./data/secrets:/run/host:ro
+    - ./data/library:/srv/host/.private-library
+    # Optional. Large libraries can be put here and picked under Administrator > Import.
+    - ./data/import:/import:ro
+    # Optional. Backups can go here. Point it at another disk or a network drive.
+    - ${HOST_BACKUP_FOLDER:-./data/backup}:/backup
+  security_opt:
+    - no-new-privileges:true
+services:
+  prepare:
+    <<: *sendbin
+    build: .
+    user: root
+    restart: "no"
+    command: ["prepare"]
+    network_mode: none
+    volumes:
+      - ./data/secrets:/run/host
+      - ./data/library:/srv/host/.private-library
+      - ${HOST_BACKUP_FOLDER:-./data/backup}:/backup
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: host
+      POSTGRES_DB: host
+      POSTGRES_PASSWORD_FILE: /run/host/db
+    volumes:
+      - ./data/secrets/db:/run/host/db:ro
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "host"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+  sendbin:
+    <<: *sendbin
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${HOST_LISTEN:-127.0.0.1:3481}:3481"
+      # Only answers when HOST_FILES_URL is set.
+      - "${HOST_FILES_LISTEN:-127.0.0.1:3482}:3482"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3481/login').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  database:

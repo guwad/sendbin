@@ -1,0 +1,22 @@
+node_modules/
+.next/
+.library/
+next-env.d.ts
+*.tsbuildinfo
+.private-library/
+
+/private/
+/library/
+/legacy/
+/dist/
+/dist-demo/
+/data/
+.env
+compose.private.yaml
+
+# Notes and tools for one install
+/PHASES.md
+/AGENTS.md
+/service/check-public-video.mjs
+/service/recovery-check.sh
+/service/zz-*

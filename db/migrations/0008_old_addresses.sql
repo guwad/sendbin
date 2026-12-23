@@ -1,0 +1,1 @@
+ALTER TABLE "legacy_files" ADD COLUMN "direct" boolean DEFAULT false NOT NULL;

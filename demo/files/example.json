@@ -1,0 +1,6 @@
+{
+  "name": "Harbor Files",
+  "theme": { "accent": "#5a9e6f", "background": "#0b120d" },
+  "links": { "expire": "30d", "views": null },
+  "uploads": ["png", "mp4", "md"]
+}
