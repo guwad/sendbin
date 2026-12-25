@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { usage, type Limits } from "../../app/api/library/storage"
+import { exclusive, usage, type Limits } from "../../app/api/library/storage"
 import { instanceDir, moveFile, withUser } from "../../app/space"
 import { limitsFor } from "../../db/limits"
 import { record } from "../../db/events"
@@ -23,6 +23,7 @@ type Job = {
   people?: Person[]
   files: number
   bytes: number
+  pending: Map<string, number>
   done: number
   total: number
   current?: string
@@ -83,7 +84,7 @@ export function describe(owner: string, scope: Scope) {
   const job = jobs.get(key(owner, scope))
   const extra = scope === "everyone" && (!job || job.phase === "collecting") ? { shelf: onShelf() } : {}
   if (!job) return { phase: "idle", ...extra }
-  const { people, owner: _owner, touched: _touched, ...rest } = job
+  const { people, owner: _owner, touched: _touched, pending: _pending, ...rest } = job
   return {
     ...rest,
     ...extra,
@@ -117,20 +118,34 @@ const collecting = (owner: string, id: unknown) =>
   [...jobs.values()].find((job) => job.owner === owner && job.id === id && job.phase === "collecting")
 
 /** Checks one part of an import before it is sent. Returns why it cannot be, or nothing. */
-export async function refusal(owner: string, meta: Record<string, string | null>, size?: number) {
-  const job = collecting(owner, meta.import)
-  if (!job || !safeParts(meta.path ?? "")) return "import-closed"
-  if (size === undefined) return "size-required"
-  const left = await room(job)
-  if (job.bytes + size > left.bytes) return "storage-limit"
-  // A ZIP or list is one upload, so its contents are counted when it is read.
-  if (job.files + 1 > Math.max(1, left.files)) return "file-limit"
-  job.touched = Date.now()
-  job.bytes += size
-  job.files++
+export async function refusal(owner: string, meta: Record<string, string | null>, size?: number, uploadId?: string) {
+  return withUser(owner, () => exclusive(async () => {
+    const job = collecting(owner, meta.import)
+    if (!job || !safeParts(meta.path ?? "")) return "import-closed"
+    if (size === undefined) return "size-required"
+    const left = await room(job)
+    let pendingBytes = 0
+    for (const [id, bytes] of job.pending) if (id !== uploadId) pendingBytes += bytes
+    const pendingFiles = job.pending.size - (uploadId && job.pending.has(uploadId) ? 1 : 0)
+    if (job.bytes + pendingBytes + size > left.bytes) return "storage-limit"
+    // A ZIP or list is one upload, so its contents are counted when it is read.
+    if (job.files + pendingFiles + 1 > Math.max(1, left.files)) return "file-limit"
+    job.touched = Date.now()
+    if (uploadId) job.pending.set(uploadId, size)
+    else {
+      job.bytes += size
+      job.files++
+    }
+  }))
 }
 
-export async function receive(file: string, owner: string, meta: Record<string, string | null>) {
+/** Releases a reserved import upload when it is canceled or fails before finishing. */
+export function unreserve(owner: string, uploadId: string) {
+  for (const job of jobs.values())
+    if (job.owner === owner) job.pending.delete(uploadId)
+}
+
+export async function receive(file: string, owner: string, meta: Record<string, string | null>, uploadId?: string) {
   const job = collecting(owner, meta.import)
   const parts = safeParts(meta.path ?? "")
   if (!job || !parts) throw Error("Import is no longer open")
@@ -139,6 +154,10 @@ export async function receive(file: string, owner: string, meta: Record<string, 
   await moveFile(file, target)
   const modified = Number(meta.modified) / 1000
   if (modified > 0) await fs.promises.utimes(target, modified, modified)
+  if (uploadId && job.pending.delete(uploadId)) {
+    job.bytes += (await fs.promises.stat(target)).size
+    job.files++
+  }
 }
 
 const fail = (status: number, message: string) => ({ status, body: { message } as object })
@@ -153,7 +172,7 @@ export async function act(owner: string, scope: Scope, data: Record<string, any>
     if (job) clearStaging(job)
     jobs.delete(slot)
     if (data.action === "begin") {
-      job = { id: randomUUID(), owner, scope, phase: "collecting", files: 0, bytes: 0, done: 0, total: 0, results: [], touched: Date.now() }
+      job = { id: randomUUID(), owner, scope, phase: "collecting", files: 0, bytes: 0, pending: new Map(), done: 0, total: 0, results: [], touched: Date.now() }
       jobs.set(slot, job)
     }
     return answer()

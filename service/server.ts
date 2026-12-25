@@ -10,7 +10,8 @@ import { limitsFor } from "../db/limits";
 import { setupPass } from "../db/first-run";
 import { changeBackups, changeRestore, describeBackups, restoreProgress } from "./backup/jobs";
 import { changeStorage, describeStorage } from "./offload";
-import { act, clearStaging, describe, expireImports, receive, refusal, type Scope } from "./import/jobs";
+import { act, clearStaging, describe, expireImports, receive, refusal, unreserve, type Scope } from "./import/jobs";
+import { AsyncLocalStorage } from "node:async_hooks";
 import Fastify from "fastify";
 import fs from "node:fs";
 import os from "node:os";
@@ -129,6 +130,7 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
       const headers = new Headers({ host: "localhost" });
       for (const key of [
         "content-type",
+        "content-length",
         "origin",
         "x-host-lock",
         "x-host-ui",
@@ -168,6 +170,12 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
       );
       reply.code(result.status);
       result.headers.forEach((v, k) => reply.header(k, v));
+      if (method === "POST" && !req.raw.readableEnded) {
+        const len = Number(req.headers["content-length"]);
+        if (len > 0 && len <= 2 * 1048576 && request.body && !request.body.locked)
+          await request.arrayBuffer().catch(() => {});
+        else reply.header("connection", "close");
+      }
       return reply.send(
         result.body
           ? Readable.fromWeb(
@@ -232,7 +240,10 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
           undefined,
           limits,
         ));
-        if (!result.ok) return reply.code(result.status).send(await result.text());
+        if (!result.ok) {
+          part.file.resume();
+          return reply.code(result.status).send(await result.text());
+        }
         const saved: Saved = await result.json();
         return { url: linkFor(saved, linkOrigin), public: !!saved.share };
       },
@@ -243,7 +254,16 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
   const tusDir =
     process.env.HOST_TUS_DIR || path.join(os.tmpdir(), "host-tus");
   fs.mkdirSync(tusDir, { recursive: true });
-  const tusStore = new HashStore({ directory: tusDir });
+  const reserved = new Map<string, { owner: string; size: number }>();
+  const activeCreate = new AsyncLocalStorage<string[]>();
+  const tusStore = new HashStore({
+    directory: tusDir,
+    onRemove: (id) => {
+      const entry = reserved.get(id);
+      reserved.delete(id);
+      if (entry) unreserve(entry.owner, id);
+    },
+  });
   const uploadOwner = (meta?: Record<string, string | null>) => meta?.owner || "";
   const unfinished = async () => {
     const found = [];
@@ -270,7 +290,10 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
       await clearRemoved();
     }
     for (const upload of await unfinished())
-      if (upload.touched < Date.now() - 3 * 86400000) await tusStore.remove(upload.id);
+      if (upload.touched < Date.now() - 3 * 86400000) {
+        unreserve(upload.owner, upload.id);
+        await tusStore.remove(upload.id);
+      }
   };
   const sweeper = setInterval(() => void sweep().catch(() => {}), 3600000);
   sweeper.unref();
@@ -281,12 +304,19 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
     datastore: tusStore,
     maxSize: () => storage.policy().limit * 1048576 || Number.MAX_SAFE_INTEGER,
     async onUploadCreate(_req, upload) {
+      if (upload.size === undefined) throw { status_code: 400, body: "Size required" };
+      const owner = currentUser();
       const part = upload.metadata;
       if (part?.import) {
         // Part of an import. It is not a file in anybody's library yet.
-        const reason = (await storage.diskFull(upload.size ?? 0)) ? "disk-full" : await refusal(currentUser(), part, upload.size);
+        const pendingDisk = [...reserved.values()].reduce((total, row) => total + row.size, 0);
+        const reason = (await storage.diskFull(upload.size + pendingDisk))
+          ? "disk-full"
+          : await refusal(owner, part, upload.size, upload.id);
         if (reason) throw { status_code: 413, body: reason };
-        return { metadata: { ...part, owner: currentUser() } };
+        reserved.set(upload.id, { owner, size: upload.size });
+        activeCreate.getStore()?.push(upload.id);
+        return { metadata: { ...part, owner } };
       }
       if (
         storage.blocked(
@@ -294,25 +324,35 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
         )
       )
         throw { status_code: 415, body: "Blocked extension" };
-      if (await storage.diskFull(upload.size ?? 0)) throw { status_code: 413, body: "disk-full" };
-      const owner = currentUser();
       const limits = await limitsFor(owner);
-      if (limits.bytes || limits.files) {
-        if (upload.size === undefined) throw { status_code: 400, body: "Size required" };
-        const waiting = (await unfinished()).filter(
-          (row) => row.owner === owner && row.id !== upload.id,
-        );
-        const used = await withUser(owner, () => storage.usage());
-        const reason = storage.overLimit(
-          limits,
-          {
-            files: used.files + waiting.length,
-            bytes: used.bytes + waiting.reduce((total, row) => total + row.size, 0),
-          },
-          upload.size,
-        );
-        if (reason) throw { status_code: 413, body: reason };
-      }
+      await storage.exclusive(async () => {
+        const pendingDisk = [...reserved.values()].reduce((total, row) => total + row.size, 0);
+        if (await storage.diskFull(upload.size! + pendingDisk)) throw { status_code: 413, body: "disk-full" };
+        if (limits.bytes || limits.files) {
+          const waiting = (await unfinished()).filter(
+            (row) => row.owner === owner && row.id !== upload.id,
+          );
+          const seen = new Set(waiting.map((row) => row.id));
+          const inFlight = [...reserved].filter(
+            ([id, row]) => row.owner === owner && id !== upload.id && !seen.has(id),
+          );
+          const used = await storage.usage();
+          const reason = storage.overLimit(
+            limits,
+            {
+              files: used.files + waiting.length + inFlight.length,
+              bytes:
+                used.bytes +
+                waiting.reduce((total, row) => total + row.size, 0) +
+                inFlight.reduce((total, [, row]) => total + row.size, 0),
+            },
+            upload.size!,
+          );
+          if (reason) throw { status_code: 413, body: reason };
+        }
+        reserved.set(upload.id, { owner, size: upload.size! });
+        activeCreate.getStore()?.push(upload.id);
+      });
       // Set here so a client cannot start an upload in another library.
       return { metadata: { ...upload.metadata, owner } };
     },
@@ -328,8 +368,10 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
       const meta = upload.metadata || {};
       if (meta.import) {
         try {
-          await receive(filePath, uploadOwner(meta), meta);
+          await receive(filePath, uploadOwner(meta), meta, upload.id);
         } finally {
+          reserved.delete(upload.id);
+          unreserve(uploadOwner(meta), upload.id);
           await tusStore.remove(upload.id).catch(() => {});
           await fs.promises.rm(`${filePath}.json`, { force: true });
         }
@@ -388,6 +430,7 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
           },
         };
       } finally {
+        reserved.delete(upload.id);
         await fs.promises.rm(filePath, { force: true }).catch(() => {});
         await fs.promises
           .rm(`${filePath}.json`, { force: true })
@@ -508,7 +551,15 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
     const user = await tusUser(req);
     if (!user) return reply.code(401).send();
     reply.hijack();
-    await withUser(user, () => tus.handle(req.raw, reply.raw));
+    const made: string[] = [];
+    try {
+      await withUser(user, () => activeCreate.run(made, () => tus.handle(req.raw, reply.raw)));
+    } finally {
+      for (const id of made) {
+        reserved.delete(id);
+        if (!fs.existsSync(path.join(tusDir, id + ".json"))) unreserve(user, id);
+      }
+    }
   });
   server.all<{ Params: { id: string } }>("/api/tus/:id", async (req, reply) => {
     const user = await tusUser(req);
@@ -521,7 +572,11 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
     if (!upload || uploadOwner(upload.metadata) !== user)
       return reply.code(404).send();
     reply.hijack();
-    await withUser(user, () => tus.handle(req.raw, reply.raw));
+    try {
+      await withUser(user, () => tus.handle(req.raw, reply.raw));
+    } finally {
+      if (req.method === "DELETE") unreserve(user, id);
+    }
   });
 
   return server;

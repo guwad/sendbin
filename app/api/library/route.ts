@@ -11,6 +11,7 @@ function protect(method: "GET" | "POST" | "PATCH") {
     for (const name of [
       "cookie",
       "content-type",
+      "content-length",
       "range",
       "origin",
       "x-host-ui","x-host-lock",

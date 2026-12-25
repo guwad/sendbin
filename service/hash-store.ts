@@ -3,10 +3,18 @@ import { createHash, type Hash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { diskFull } from "../app/api/library/storage";
 
 /** Hashes chunks as they arrive so a finished upload does not have to be read again. */
 export class HashStore extends FileStore {
   private running = new Map<string, { hash: Hash; bytes: number }>();
+  private onRemove?: (id: string) => void;
+
+  constructor(options: ConstructorParameters<typeof FileStore>[0] & { onRemove?: (id: string) => void }) {
+    const { onRemove, ...rest } = options;
+    super(rest);
+    this.onRemove = onRemove;
+  }
 
   async write(...[readable, id, offset]: Parameters<FileStore["write"]>) {
     const known = this.running.get(id);
@@ -14,22 +22,30 @@ export class HashStore extends FileStore {
     const state =
       offset === 0 ? { hash: createHash("sha256"), bytes: 0 }
         : known?.bytes === offset ? known : undefined;
-    if (!state) return super.write(readable, id, offset);
+    let sinceCheck = 0;
     async function* tap() {
       for await (const part of readable) {
-        state!.hash.update(part);
-        state!.bytes += part.length;
+        sinceCheck += part.length;
+        if (sinceCheck >= 1048576) {
+          sinceCheck = 0;
+          if (await diskFull(0)) throw { status_code: 413, body: "disk-full" };
+        }
+        if (state) {
+          state.hash.update(part);
+          state.bytes += part.length;
+        }
         yield part;
       }
     }
     const end = await super.write(Readable.from(tap(), { objectMode: false }), id, offset);
     // A failed or partial write never gets here with matching counts, so finish() rereads the file.
-    if (end === state.bytes) this.running.set(id, state);
+    if (state && end === state.bytes) this.running.set(id, state);
     return end;
   }
 
   async remove(id: string) {
     this.running.delete(id);
+    this.onRemove?.(id);
     return super.remove(id);
   }
 

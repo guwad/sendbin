@@ -15,7 +15,6 @@ export async function relayTus(request: Request, storageOrigin: string) {
     "upload-length",
     "upload-offset",
     "upload-metadata",
-    "upload-defer-length",
     "upload-checksum",
   ]) {
     const value = request.headers.get(name);

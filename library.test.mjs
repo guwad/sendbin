@@ -89,6 +89,29 @@ try {
   } finally {
     fs.rmSync(".library/rules.json", { force: true })
   }
+
+  // Disk reserve holds while streaming even without a Content-Length header
+  const realStatfs = fs.promises.statfs
+  let chunks = 0
+  let leftBytes = 550 * 1048576
+  fs.promises.statfs = async (at) => ({ ...(await realStatfs(at)), bsize: 1024, bavail: Math.floor(leftBytes / 1024) })
+  try {
+    const stream = new ReadableStream({
+      pull(c) {
+        if (++chunks > 3) return c.close()
+        if (chunks === 2) leftBytes = 400 * 1048576
+        c.enqueue(new Uint8Array(1048576).fill(65))
+      },
+    })
+    const res = await POST(new Request(url + "?name=stream.bin", {
+      method: "POST", headers, body: stream, duplex: "half",
+    }))
+    assert.equal(res.status, 413)
+    assert.equal(await res.text(), "disk-full")
+    assert.ok(!fs.readdirSync(".library").some((n) => n.endsWith(".part")))
+  } finally {
+    fs.promises.statfs = realStatfs
+  }
 } finally {
   process.chdir(root)
   fs.rmSync(tmp, { recursive: true, force: true })

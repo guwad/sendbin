@@ -353,9 +353,12 @@ let posters = Promise.resolve();
 let compressing: Promise<unknown> = Promise.resolve();
 /** The space that has to stay free on this server, so the database never runs into a full disk. */
 const RESERVE = 536870912;
-export async function diskFull(adding: number) {
+async function diskFree() {
   const disk = await fs.promises.statfs(instanceDir()).catch(() => null);
-  return !!disk && disk.bavail * disk.bsize - adding < RESERVE;
+  return disk ? disk.bavail * disk.bsize - RESERVE : Infinity;
+}
+export async function diskFull(adding: number) {
+  return (await diskFree()) < adding;
 }
 function makeThumb(file: string, target: string, video: boolean) {
   const existing = pending.get(target);
@@ -727,7 +730,8 @@ export async function POST(
   const declared = staged?.size ?? (Number(req.headers.get("content-length")) || 0);
   const reason = overLimit(limits, used, known ? 0 : declared);
   if (reason) return full(reason);
-  if (!staged && (await diskFull(declared))) return full("disk-full");
+  let free = !staged ? await diskFree() : Infinity;
+  if (!staged && declared > free) return full("disk-full");
   const room = limits?.bytes ? limits.bytes - used.bytes : Infinity;
   const held: string[] = [];
   const settle = () => {
@@ -752,24 +756,42 @@ export async function POST(
     tmp = path.join(dir(), id + ".part"),
     hash = createHash("sha256");
   let size = staged?.size ?? 0;
+  let outOfDisk = false;
   try {
     if (staged) {
       if (limit && size > limit) return error(413);
       await moveFile(staged.path, tmp);
-    } else await pipeline(
-      Readable.fromWeb(req.body as Parameters<typeof Readable.fromWeb>[0]),
-      new Transform({
-        transform(buf, _, cb) {
-          size += buf.length;
-          if (limit && size > limit)
-            return cb(new Error("Upload exceeds limit"));
-          if (size > room) return cb(new Error("Storage limit reached"));
-          hash.update(buf);
-          cb(null, buf);
-        },
-      }),
-      fs.createWriteStream(tmp),
-    );
+    } else {
+      let sinceCheck = 0;
+      await pipeline(
+        Readable.fromWeb(req.body as Parameters<typeof Readable.fromWeb>[0]),
+        new Transform({
+          transform(buf, _, cb) {
+            size += buf.length;
+            sinceCheck += buf.length;
+            if (limit && size > limit)
+              return cb(new Error("Upload exceeds limit"));
+            if (size > room) return cb(new Error("Storage limit reached"));
+            if (sinceCheck > free || sinceCheck >= 1048576) {
+              sinceCheck = 0;
+              void diskFree().then((left) => {
+                free = left;
+                if (free < 0) {
+                  outOfDisk = true;
+                  return cb(new Error("Disk full"));
+                }
+                hash.update(buf);
+                cb(null, buf);
+              }, cb);
+              return;
+            }
+            hash.update(buf);
+            cb(null, buf);
+          },
+        }),
+        fs.createWriteStream(tmp),
+      );
+    }
     const blob = staged?.hash ?? hash.digest("hex");
     if (parent !== "root") {
       const target = stored()
@@ -918,6 +940,7 @@ export async function POST(
     await log("upload", finalName);
     return Response.json({ id, share, embedMode, extension: suffix(finalName) });
   } catch (e) {
+    if (outOfDisk) return full("disk-full");
     if (limit && size > limit) return error(413);
     if (!staged && size > room) return full("storage-limit");
     throw e;

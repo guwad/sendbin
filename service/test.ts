@@ -837,8 +837,13 @@ async function run() {
         });
         assert.equal((await start(String(MB))).status, 413);
         assert.equal((await start(null)).status, 400);
+        assert.equal((await start(null, cookie)).status, 400, "Deferred length is rejected even without a user limit");
+        const tusRace = await Promise.all([start("300000"), start("300000"), start("300000")]);
+        assert.deepEqual(tusRace.map((r) => r.status).sort(), [201, 413, 413], "Concurrent tus creations share the quota");
+        const winner = new URL(tusRace.find((r) => r.status === 201)!.headers.get("location")!, base);
+        assert.equal((await fetch(winner, { method: "DELETE", headers: { cookie: member.cookie, "Tus-Resumable": "1.0.0" } })).status, 204);
         const first = await start("300000");
-        assert.equal(first.status, 201);
+        assert.equal(first.status, 201, "Canceling a tus upload frees its reservation");
         assert.equal((await start("300000")).status, 413, "Unfinished uploads count");
         const part = new URL(first.headers.get("location")!, base);
         assert.equal((await send(300000)).status, 200);
