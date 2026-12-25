@@ -5,7 +5,7 @@ import path from "node:path"
 import { eq } from "drizzle-orm"
 import { itemByShare } from "../db/items"
 import { auth, database, keyUser } from "../db/runtime"
-import { events, items, links, session, user } from "../db/schema"
+import { events, items, links, reports as reportRows, session, user } from "../db/schema"
 import { createFilesServer } from "./server"
 
 const origin = "http://localhost:3481"
@@ -74,7 +74,7 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
   assert.equal((await send({ reason: "spam" })).status, 400)
   assert.equal((await send({ message: "x".repeat(1001) })).status, 400)
   assert.equal((await send({}, { "content-type": "text/plain" })).status, 400)
-  // Expired, view-exhausted, locked and trashed-folder links cannot be reported, and invalid requests do not burn the global limit
+  // Expired, locked and trashed-folder links cannot be reported, and invalid requests do not burn the global limit
   const expired = await add(member, "expired.txt", "&visibility=public&expires=1")
   await database().update(items).set({ shareExpiresAt: Date.now() - 1000 }).where(eq(items.id, expired.id))
   const spent = await add(member, "spent.txt", "&visibility=public&maxViews=1")
@@ -85,7 +85,9 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
   const hiddenDir = ((await (await patch("folder", ["root"], "Hidden")).json()) as any[]).find((row) => row.name === "Hidden").id as string
   const inHidden = await add(member, "inside.txt", "&visibility=public&parent=" + hiddenDir)
   await patch("trash", [hiddenDir])
-  for (const dead of [expired.share, spent.share, secretReport.share, inHidden.share])
+  assert.equal((await send({ token: spent.share })).status, 204, "The last visitor of a view-limited link can report it")
+  await database().delete(reportRows).where(eq(reportRows.item, spent.id))
+  for (const dead of [expired.share, secretReport.share, inHidden.share])
     assert.equal((await send({ token: dead })).status, 404)
   for (let i = 0; i < 205; i++) assert.equal((await send({ reason: "spam" })).status, 400)
   for (let i = 0; i < 205; i++) assert.equal((await send({ token: "missing-" + i })).status, 404)

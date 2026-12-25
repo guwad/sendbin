@@ -14,7 +14,7 @@ export async function report(token: string, reason: string, message: string) {
   if (!found || found.item.trash || found.item.passwordHash) return false
   if (ext && (found.item.type === "folder" || suffix(found.item.name).toLowerCase() !== ext.toLowerCase())) return false
   if (found.item.shareExpiresAt && Date.now() > found.item.shareExpiresAt) return false
-  if (found.item.maxViews && (found.item.views ?? 0) >= found.item.maxViews) return false
+  // A link without views left can still be reported, because whoever used up the last view has just seen the file.
   let parent = found.item.parent
   const seen = new Set<string>()
   while (parent !== "root") {
