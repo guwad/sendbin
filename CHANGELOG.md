@@ -4,18 +4,30 @@ Versions follow [semantic versioning](https://semver.org). Anything you have to 
 
 ## Unreleased
 
-- Blocked file extensions now also apply when renaming files and converting image formats
-- Resumable uploads now enforce storage and file limits across concurrent starts, reject deferred upload sizes, and keep the server disk reserve while streaming
-- Text and Markdown previews, HEAD requests and view-limited video playback now work when shared files use a separate address (`HOST_FILES_URL`)
-- Password setup links created during an administrator import now end if that administrator loses access
-- Visitors can no longer report expired, view-limited-out, password-protected or trashed-folder links, and invalid reports no longer consume the hourly report limit
-- View-limited videos no longer expose preview frames without counting a view
-- Member short-link imports can no longer register codes with dots, and existing dot-containing short links only redirect when owned by an administrator
-- Chunked uploads now report 4xx finish errors accurately and clear stale resume URLs so retrying works
-- Importing a ZIP archive or database larger than the single-file upload limit now works in the browser
-- HEAD requests on short links no longer count as clicks
-- Cyclic imported folders and malformed upload lock or rename requests no longer hang or fail with server errors
-- Revoking or trashing a password-protected share now clears its saved password so re-sharing starts unlocked
+**Before you update**
+
+- Resumable uploads through the API now have to say how large the file is when they start. The dashboard, ShareX, Flameshot and the shell script are not affected.
+- A member's short link no longer works at an address that stands for the whole site, such as `robots.txt` or `favicon.ico`. Links that belong to an administrator still do.
+
+**Security**
+
+- Blocked file types can no longer be brought back by renaming a file or converting a picture
+- Members can no longer import short links with dots in them
+- Setup links from an administrator's import stop working when that administrator loses access
+- Videos with a view limit no longer show a preview picture without counting a view
+- Links that have expired, have a password or are in a deleted folder can no longer be reported from outside, and invalid reports no longer use up the hourly limit
+
+**Fixes**
+
+- Starting many uploads at once can no longer go past a storage or file limit
+- Uploads stop before the server's disk is full, also when their size is not known, and say "Server is full"
+- Uploads from ShareX and other tools no longer hang now and then after a file was refused
+- Large dashboard uploads say why they failed, for example when a custom link is already used
+- With a separate address for files, view-limited videos play to the end, and other sites can load shared files in pieces
+- ZIP files and databases above the file size limit can be imported in the browser
+- Link previews and checks no longer count as clicks on a short link when they only ask for the headers
+- Folders that contain each other no longer break an import or freeze the server
+- Ending a link or moving a file to Trash also removes the link's password, so a new link starts without one
 
 ## 1.0.2
 
