@@ -60,7 +60,7 @@ export async function openPage(req: Request, token: string) {
   const page = new URL("/s/" + token, (here && resolveLinkOrigin(here)) || process.env.BETTER_AUTH_URL).href;
   // A link with a password keeps to this address, because the browser only sends it here.
   const files = req.headers.has("authorization") ? null : filesOrigin();
-  return sharePage(file, files ? files + "/raw/" + token + "?raw" : page + "?raw", view, { page, theme, token: reports ? token : undefined });
+  return sharePage(file, files ? files + "/raw/" + token + "?raw" : page + "?raw", view, { page, theme, token: reports && !req.headers.has("authorization") ? token : undefined });
 }
 
 /** The file itself. Shown in the browser where that is safe, unless a download is asked for. */

@@ -69,10 +69,26 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
   fs.writeFileSync(rules, JSON.stringify({ ...policy(), reports: true }))
   assert.equal((await send({ message: "<b>bad</b>" })).status, 204)
   assert.equal((await send({ token: one.share + ".txt", reason: "other" })).status, 204)
+  assert.equal((await send({ token: one.share + ".png", reason: "other" })).status, 404, "Wrong extension does not report")
   assert.equal((await send({ token: "not-a-link" })).status, 404)
   assert.equal((await send({ reason: "spam" })).status, 400)
   assert.equal((await send({ message: "x".repeat(1001) })).status, 400)
   assert.equal((await send({}, { "content-type": "text/plain" })).status, 400)
+  // Expired, view-exhausted, locked and trashed-folder links cannot be reported, and invalid requests do not burn the global limit
+  const expired = await add(member, "expired.txt", "&visibility=public&expires=1")
+  await database().update(items).set({ shareExpiresAt: Date.now() - 1000 }).where(eq(items.id, expired.id))
+  const spent = await add(member, "spent.txt", "&visibility=public&maxViews=1")
+  await database().update(items).set({ views: 1 }).where(eq(items.id, spent.id))
+  const secretReport = await (await fetch(base + "?name=secret.txt&visibility=public", {
+    method: "POST", headers: { cookie: member, "x-host-ui": "1", "content-type": "text/plain", "x-host-lock": "pw" }, body: "secret",
+  })).json() as { id: string; share: string }
+  const hiddenDir = ((await (await patch("folder", ["root"], "Hidden")).json()) as any[]).find((row) => row.name === "Hidden").id as string
+  const inHidden = await add(member, "inside.txt", "&visibility=public&parent=" + hiddenDir)
+  await patch("trash", [hiddenDir])
+  for (const dead of [expired.share, spent.share, secretReport.share, inHidden.share])
+    assert.equal((await send({ token: dead })).status, 404)
+  for (let i = 0; i < 205; i++) assert.equal((await send({ reason: "spam" })).status, 400)
+  for (let i = 0; i < 205; i++) assert.equal((await send({ token: "missing-" + i })).status, 404)
   const ownersFile = await add(cookie, "owners.txt")
   assert.equal((await send({ token: ownersFile.share })).status, 204)
   const { GET: list, POST: settle } = await import("../app/api/reports/route")
