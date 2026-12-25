@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm"
 import assert from "node:assert/strict"
+import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { ZipFile } from "yazl"
@@ -11,11 +12,11 @@ import { links, user } from "../../db/schema"
 import { fixtures } from "./check"
 import { expireImports } from "./jobs"
 
-const zip = (files: Record<string, string>, mode?: number) =>
+const zip = (files: Record<string, string | Buffer>, mode?: number) =>
   new Promise<Buffer>((done, failed) => {
     const archive = new ZipFile()
     for (const [name, text] of Object.entries(files))
-      archive.addBuffer(Buffer.from(text), name, { mtime: new Date(2024, 0, 2), ...(mode ? { mode } : {}) })
+      archive.addBuffer(Buffer.isBuffer(text) ? text : Buffer.from(text), name, { mtime: new Date(2024, 0, 2), ...(mode ? { mode } : {}) })
     archive.end()
     const parts: Buffer[] = []
     archive.outputStream.on("data", (part) => parts.push(part as Buffer)).on("end", () => done(Buffer.concat(parts))).on("error", failed)
@@ -121,9 +122,17 @@ export async function checkImportPage({ base, cookie, tmp }: { base: string; coo
   assert.match(ruled.lines!, /Added 1 files/)
   assert.match(ruled.lines!, /1 files have a type that is not allowed/)
   assert.match(ruled.lines!, /1 files are over the size limit/)
+  // An import ZIP larger than one file's limit still uploads while each file inside fits
+  const bundle = await zip({ "a.bin": randomBytes(650 * 1024), "b.bin": randomBytes(650 * 1024) })
+  assert.ok(bundle.length > 1048576)
+  assert.match((await mine("zip", bundle)).lines!, /Added 2 files/)
+  assert.equal((await fetch(new URL("/api/tus", base), {
+    method: "POST",
+    headers: { cookie: member, "Tus-Resumable": "1.0.0", "Upload-Length": "1048577", "Upload-Metadata": "filename " + b64("over.bin") },
+  })).status, 413, "Normal tus uploads still honor the single-file size limit")
   if (before) fs.writeFileSync(rules, before)
   else fs.rmSync(rules)
-  assert.equal((await items()).length, count + 1)
+  assert.equal((await items()).length, count + 3)
 
   // Copying stops before the disk is full, because the database needs room too
   const { body: tight } = await call(member, "mine", { action: "begin" })
@@ -138,7 +147,7 @@ export async function checkImportPage({ base, cookie, tmp }: { base: string; coo
   } finally {
     fs.promises.statfs = statfs
   }
-  assert.equal((await items()).length, count + 1)
+  assert.equal((await items()).length, count + 3)
 
   // Imported links never take over one that already works
   const listed = await (await fetch(base + "?format=name&name=taken.txt&visibility=public&slug=taken-share", {

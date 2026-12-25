@@ -321,7 +321,20 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
   const tus = new TusServer({
     path: "/api/tus",
     datastore: tusStore,
-    maxSize: () => storage.policy().limit * 1048576 || Number.MAX_SAFE_INTEGER,
+    maxSize: async (req, id) => {
+      const limit = storage.policy().limit * 1048576;
+      if (!limit) return Number.MAX_SAFE_INTEGER;
+      if (
+        req.headers
+          .get("upload-metadata")
+          ?.split(",")
+          .some((entry) => entry.trim().split(" ")[0] === "import")
+      )
+        return Number.MAX_SAFE_INTEGER;
+      if (id && (await tusStore.configstore.get(id).catch(() => undefined))?.metadata?.import)
+        return Number.MAX_SAFE_INTEGER;
+      return limit;
+    },
     async onUploadCreate(_req, upload) {
       if (upload.size === undefined) throw { status_code: 400, body: "Size required" };
       const owner = currentUser();
