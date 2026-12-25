@@ -811,13 +811,11 @@ export async function POST(
     let type = safeType(mime);
 
     // Optional Sharp image compression (when compression 1..99 is requested)
-    const rawFormat = url.searchParams.get("compressionFormat") || "default";
-    if (!["default", "jpg", "png", "webp", "avif"].includes(rawFormat))
-      return error(400);
-    const compFormat = rawFormat as CompressionFormat;
+    const wantedFormat = (url.searchParams.get("compressionFormat") || "default").toLowerCase();
+    const compFormat = (wantedFormat === "jpeg" ? "jpg" : wantedFormat) as CompressionFormat;
     const compression = Number(
       url.searchParams.get("compression") ||
-        (compFormat !== "default" ? 15 : 0),
+        (["jpg", "png", "webp", "avif"].includes(compFormat) ? 15 : 0),
     );
     let finalBlob = blob;
     let finalSize = size;
@@ -828,6 +826,7 @@ export async function POST(
       type.startsWith("image/") &&
       type !== "image/gif"
     ) {
+      if (!["default", "jpg", "png", "webp", "avif"].includes(compFormat)) return error(400);
       const targetFmt = compFormat === "default" ? "jpg" : compFormat;
       const convertedName = finalName.replace(/\.[^.]+$/, "") + "." + targetFmt;
       if (blocked(convertedName, rules)) return error(415);
@@ -1010,6 +1009,7 @@ function cleanTags(value: unknown) {
 }
 async function update(ids: string[], action: string, value: any, known: string | null) {
   let refused = 0;
+  const rules = policy();
   const done = new Map<"trash" | "restore" | "delete" | "share" | "unshare", string[]>();
   const note = (kind: "trash" | "restore" | "delete" | "share" | "unshare", name: string) =>
     void (done.get(kind) ?? done.set(kind, []).get(kind)!).push(name);
@@ -1058,8 +1058,9 @@ async function update(ids: string[], action: string, value: any, known: string |
     }
     if (
       action === "rename" &&
-      target.some((i) => i.type !== "folder") &&
-      blocked(value)
+      // A file that already had this ending from before the rule can still be renamed.
+      target.some((i) => i.type !== "folder" &&
+        blocked(value, { ...rules, blocked: rules.blocked.filter((ext) => !blocked(i.name, { ...rules, blocked: [ext] })) }))
     ) {
       refused = 415;
       return items;

@@ -300,7 +300,7 @@ export default function Library({
       headers,
       body: JSON.stringify({ action, ids, value }),
     });
-    if (!r.ok) return tell("That change could not be made.");
+    if (!r.ok) return tell(r.status === 415 ? "This file type is not allowed." : "That change could not be made.");
     const updated = await receive(r);
     if (action === "publish") {
       const link = updated.find((f) => f.id === ids[0])?.share;

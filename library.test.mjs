@@ -86,6 +86,25 @@ try {
     assert.equal((await POST(new Request(url + "?name=pic.jpg&compression=50&compressionFormat=png", {
       method: "POST", headers: { ...headers, "content-type": "image/jpeg" }, body: jpg,
     }))).status, 415)
+    // Values that older upload configs may contain keep working
+    const convert = async (query) => {
+      const r = await POST(new Request(url + "?name=pic.jpg&format=name&" + query, {
+        method: "POST", headers: { ...headers, "content-type": "image/jpeg" }, body: jpg,
+      }))
+      return r.ok ? (await r.json()).extension : r.status
+    }
+    assert.equal(await convert("compression=50&compressionFormat=jpeg"), ".jpg")
+    assert.equal(await convert("compressionFormat=WebP"), ".webp")
+    assert.equal(await convert("compressionFormat=original"), ".jpg")
+    // A file from before the rule can still get another name, but not another blocked ending
+    const rows = JSON.parse(fs.readFileSync(index, "utf8"))
+    rows.push({ id: "old-exe", name: "setup.exe", parent: "root", size: 1, time: 1, type: "application/octet-stream" })
+    fs.writeFileSync(index, JSON.stringify(rows))
+    const renamed = async (value) => (await PATCH(new Request(url, {
+      method: "PATCH", headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ action: "rename", ids: ["old-exe"], value }),
+    }))).status
+    assert.deepEqual([await renamed("setup-old.exe"), await renamed("setup.png")], [200, 415])
   } finally {
     fs.rmSync(".library/rules.json", { force: true })
   }
