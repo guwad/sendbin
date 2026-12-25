@@ -365,6 +365,9 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
         )
       )
         throw { status_code: 415, body: "Blocked extension" };
+      // Again here, because the check before this one lets anything pass that claims to belong to an import.
+      const limit = storage.policy().limit * 1048576;
+      if (limit && upload.size > limit) throw { status_code: 413, body: "Maximum size exceeded\n" };
       const limits = await limitsFor(owner);
       await storage.exclusive(async () => {
         const pendingDisk = [...reserved.values()].reduce((total, row) => total + row.size, 0);

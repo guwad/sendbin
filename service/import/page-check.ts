@@ -126,9 +126,9 @@ export async function checkImportPage({ base, cookie, tmp }: { base: string; coo
   const bundle = await zip({ "a.bin": randomBytes(650 * 1024), "b.bin": randomBytes(650 * 1024) })
   assert.ok(bundle.length > 1048576)
   assert.match((await mine("zip", bundle)).lines!, /Added 2 files/)
-  assert.equal((await fetch(new URL("/api/tus", base), {
+  for (const more of ["", ",import"]) assert.equal((await fetch(new URL("/api/tus", base), {
     method: "POST",
-    headers: { cookie: member, "Tus-Resumable": "1.0.0", "Upload-Length": "1048577", "Upload-Metadata": "filename " + b64("over.bin") },
+    headers: { cookie: member, "Tus-Resumable": "1.0.0", "Upload-Length": "1048577", "Upload-Metadata": "filename " + b64("over.bin") + more },
   })).status, 413, "Normal tus uploads still honor the single-file size limit")
   if (before) fs.writeFileSync(rules, before)
   else fs.rmSync(rules)
