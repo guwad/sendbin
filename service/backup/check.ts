@@ -90,7 +90,13 @@ export async function checkBackups({ base, cookie, tmp, cwd, email, password }: 
     const data = fs.readFileSync(file)
     assert.ok(!data.includes(secret) && !data.includes(email) && !data.includes("passing"))
   }
+  // An interrupted backup leaves these. One that may still be written is not touched.
+  const beside = files(shelf).find((file) => file.includes(path.sep + "files" + path.sep))!
+  for (const age of ["old", "new"]) fs.writeFileSync(beside + "." + age + ".part", "x")
+  fs.utimesSync(beside + ".old.part", new Date(0), new Date(0))
   assert.equal((await backUp()).last.added, 0, "Nothing is sent twice")
+  assert.ok(!fs.existsSync(beside + ".old.part") && fs.existsSync(beside + ".new.part"))
+  fs.rmSync(beside + ".new.part")
   const stored = () => files(shelf).filter((file) => file.includes(path.sep + "files" + path.sep)).length
   const count = stored()
   const patch = (action: string) =>

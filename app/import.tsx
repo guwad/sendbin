@@ -2,7 +2,7 @@ import { NAME } from "./brand";
 import { useEffect, useRef, useState } from "react";
 import { Copy } from "@phosphor-icons/react";
 import { Upload as TusUpload } from "tus-js-client";
-import { fmt } from "./transfers";
+import { fmt, patient } from "./transfers";
 
 type Service = "zipline" | "xbackbone" | "chibisafe" | "zip" | "folder" | "links";
 type Person = { name: string; email: string; files: number; folders: number; links: number; notes: string[]; more: number };
@@ -123,7 +123,7 @@ export function Import({ demo, scope }: { demo: boolean; scope: "everyone" | "mi
             chunkSize: 25 * 1024 * 1024,
             uploadDataDuringCreation: true,
             storeFingerprintForResuming: false,
-            retryDelays: [0, 1000, 3000, 8000],
+            ...patient,
             metadata: { filename: file.name, import: id, role, path, modified: String(file.lastModified) },
             onProgress: (bytes) => { sent.set(index, bytes); },
             onSuccess: () => { active.delete(one); sent.set(index, file.size); finished++; done(); },

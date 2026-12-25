@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 // Runs the website and the storage service together. If either stops, both do, and Docker restarts them.
 const children = [
   spawn(process.execPath, ["dist/storage.mjs"], { stdio: "inherit" }),
-  spawn(process.execPath, ["server.js"], { stdio: "inherit" }),
+  spawn(process.execPath, ["--import", "./service/patient.mjs", "server.js"], { stdio: "inherit" }),
 ];
 let stopping = false;
 function stop(code) {

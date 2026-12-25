@@ -923,6 +923,8 @@ export async function POST(
     throw e;
   } finally {
     fs.rmSync(tmp, { force: true });
+    // Left behind when a picture could not be compressed.
+    fs.rmSync(path.join(dir(), id + ".comp"), { force: true });
     settle();
     // Drops data nothing kept, such as a refused upload or the original of a compressed image.
     if (touched.length) await exclusive(() => discard(touched));

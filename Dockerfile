@@ -15,7 +15,7 @@ COPY --from=build /srv/host/.next/static ./.next/static
 COPY --from=build /srv/host/public ./public
 COPY --from=build /srv/host/dist ./dist
 COPY --from=build /srv/host/db/migrations ./db/migrations
-COPY service/boot.sh service/run.mjs ./service/
+COPY service/boot.sh service/run.mjs service/patient.mjs ./service/
 RUN mkdir -p .private-library && chown node:node .private-library
 USER node
 EXPOSE 3481

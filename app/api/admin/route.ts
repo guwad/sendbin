@@ -71,7 +71,7 @@ export async function GET(req: Request) {
       if (e.code === "ENOENT") return [];
       throw e;
     });
-    for (const name of entries.filter((n) => n.endsWith(".part"))) {
+    for (const name of entries.filter((n) => /\.(part|comp)$/.test(n))) {
       const info = await fs.lstat(dir + "/" + name).catch(() => null);
       if (info?.isFile() && info.mtimeMs < Date.now() - 86400000)
         issues.push({ name, reason: "Partial upload idle for over 24 hours" });

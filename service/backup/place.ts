@@ -55,7 +55,11 @@ class Folder implements Place {
     for (const entry of entries) {
       const key = folder + entry.name;
       if (entry.isDirectory()) yield* this.list(key + "/");
-      else if (!entry.name.endsWith(".part")) yield { key, size: (await fs.promises.stat(this.at(key))).size };
+      else if (entry.name.endsWith(".part")) {
+        // Left behind when a backup was interrupted. A newer one may still be written.
+        const { mtimeMs } = await fs.promises.stat(this.at(key)).catch(() => ({ mtimeMs: Date.now() }));
+        if (mtimeMs < Date.now() - 86400000) await this.remove(key);
+      } else yield { key, size: (await fs.promises.stat(this.at(key))).size };
     }
   }
   async test() {

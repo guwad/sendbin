@@ -5,6 +5,15 @@ import { X, Pause, Play, ArrowClockwise, Check, UploadSimple } from "@phosphor-i
 import type { UploadOptions } from "./upload-options";
 
 const MB = 1024 * 1024;
+/** Waits out about two minutes without a connection. It starts over whenever something got through again. */
+export const patient = {
+  retryDelays: [0, 1000, 3000, 5000, 10000, 20000, 30000, 45000],
+  // Also while the browser says it is offline, where the library would give up at once.
+  onShouldRetry(error: Error) {
+    const status = (error as { originalResponse?: { getStatus(): number } | null }).originalResponse?.getStatus() ?? 0;
+    return status < 400 || status >= 500 || status === 409 || status === 423;
+  },
+};
 export const fmt = (n: number) =>
   n >= 1073741824
     ? (n / 1073741824).toFixed(2) + " GB"
@@ -165,7 +174,7 @@ export function useTransfers(refresh: () => Promise<void>, initialChunk: number)
         uploadUrl: next.resumeUrl || null,
         storeFingerprintForResuming: false,
         chunkSize: (chunk.current || 25) * MB,
-        retryDelays: [0, 1000, 3000],
+        ...patient,
         metadata: {
           ...fields(next.opts || {}),
           ...(next.opts?.password ? { locked: "1" } : {}),

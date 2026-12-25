@@ -5,7 +5,7 @@ import path from "node:path"
 import { eq } from "drizzle-orm"
 import { itemByShare } from "../db/items"
 import { auth, database, keyUser } from "../db/runtime"
-import { events, items, user } from "../db/schema"
+import { events, items, session, user } from "../db/schema"
 import { createFilesServer } from "./server"
 
 const origin = "http://localhost:3481"
@@ -24,8 +24,8 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
   }
   const member = await join("user", "fmember@example.org")
   const admin = await join("admin", "fadmin@example.org")
-  const add = async (who: string, name: string, more = "&visibility=public") => {
-    const r = await fetch(base + "?name=" + name + more, { method: "POST", headers: { cookie: who, "x-host-ui": "1", "content-type": "text/plain" }, body: name + randomBytes(4).toString("hex") })
+  const add = async (who: string, name: string, more = "&visibility=public", type = "text/plain") => {
+    const r = await fetch(base + "?name=" + name + more, { method: "POST", headers: { cookie: who, "x-host-ui": "1", "content-type": type }, body: name + randomBytes(4).toString("hex") })
     assert.equal(r.status, 200)
     return (await r.json()) as { id: string; share: string }
   }
@@ -437,7 +437,20 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
   for (let i = 0; i < 10; i++) assert.equal(await attempt("nope" + i), 401)
   assert.equal(await attempt("another-password"), 429)
   await new Promise((done) => setTimeout(done, 5100))
-  assert.equal(await attempt("another-password"), 200)
+  const back = await signIn("another-password")
+  assert.equal(back.status, 200)
+
+  // Signing out everywhere else reaches all of them, however many there are
+  const later = new Date(Date.now() + 86400000)
+  await database().insert(session).values(Array.from({ length: 130 }, (_, i) => ({ id: "many" + i, userId: who.id, token: "many-" + i, expiresAt: later })))
+  const out = await auth()!.handler(new Request(origin + "/api/auth/revoke-other-sessions", {
+    method: "POST", headers: { origin, "content-type": "application/json", cookie: back.headers.getSetCookie()[0].split(";")[0] }, body: "{}" }))
+  assert.equal(out.status, 200)
+  assert.equal((await database().select().from(session).where(eq(session.userId, who.id))).length, 1)
+
+  // A picture that cannot be compressed is kept as it is, without leftovers
+  await add(cookie, "broken.png", "&compression=50", "image/png")
+  assert.ok(!fs.readdirSync(tmp, { recursive: true }).some((name) => String(name).endsWith(".comp")))
 
   const { filesOrigin } = await import("./domains")
   process.env.HOST_FILES_URL = origin

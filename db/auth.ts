@@ -37,10 +37,12 @@ export function createAuth(
     database: drizzleAdapter(db, { provider: "pg", schema }),
     baseURL,
     secret,
-    // Only name a header your proxy overwrites. A client-supplied one lets visitors dodge the sign-in limit.
-    advanced: process.env.HOST_IP_HEADER
-      ? { ipAddress: { ipAddressHeaders: [process.env.HOST_IP_HEADER] } }
-      : undefined,
+    advanced: {
+      // Lists stop at 100 rows unless this is higher, so signing out everywhere else would leave the rest signed in.
+      database: { defaultFindManyLimit: 100000 },
+      // Only name a header your proxy overwrites. A client-supplied one lets visitors dodge the sign-in limit.
+      ...(process.env.HOST_IP_HEADER ? { ipAddress: { ipAddressHeaders: [process.env.HOST_IP_HEADER] } } : {}),
+    },
     // input: false stops people changing these through the profile or sign-up endpoints.
     user: {
       additionalFields: {

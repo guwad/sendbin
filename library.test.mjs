@@ -66,6 +66,10 @@ try {
   assert.deepEqual(JSON.parse(fs.readFileSync(index)),entries)
   console.log("Preview worker, deduplication, trash exclusion and cache reuse passed")
   console.log("Upload, deduplication and range checks passed")
+  // Node.js would cut off uploads after five minutes
+  const patient=execFileSync(process.execPath,["--import",pathToFileURL(path.join(root,"service/patient.mjs")).href,"-e",
+    "console.log(require('http').createServer().requestTimeout, typeof fetch)"],{encoding:"utf8"})
+  assert.equal(patient.trim(),"86400000 function")
 } finally {
   process.chdir(root)
   fs.rmSync(tmp, { recursive: true, force: true })
