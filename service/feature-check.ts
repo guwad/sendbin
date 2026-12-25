@@ -116,7 +116,34 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
     assert.match(got.headers.get("content-security-policy")!, /sandbox/)
     assert.match(await got.text(), /^public\.txt/)
     assert.match((await fetch(at + "/raw/" + shared.share + "?download")).headers.get("content-disposition")!, /^attachment/)
-    assert.equal((await fetch(at + "/raw/" + shared.share, { headers: { range: "bytes=0-2" } })).status, 206)
+    const preflight = await fetch(at + "/raw/" + shared.share + ".txt", {
+      method: "OPTIONS",
+      headers: { origin, "access-control-request-method": "GET", "access-control-request-headers": "range" },
+    })
+    assert.equal(preflight.status, 204)
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "*")
+    assert.match(preflight.headers.get("access-control-allow-headers") || "", /Range/i)
+    assert.match(preflight.headers.get("access-control-allow-methods") || "", /HEAD/)
+    const ranged = await fetch(at + "/raw/" + shared.share, { headers: { origin, range: "bytes=0-2" } })
+    assert.equal(ranged.status, 206)
+    assert.match(ranged.headers.get("access-control-expose-headers") || "", /Content-Range/i)
+    assert.match(ranged.headers.get("access-control-expose-headers") || "", /Content-Length/i)
+    const head = await fetch(at + "/raw/" + shared.share, { method: "HEAD" })
+    assert.deepEqual([head.status, await head.text()], [200, ""])
+    assert.ok(Number(head.headers.get("content-length")) > 0)
+    // View-limited video playback works across multiple range requests on the separate files host
+    const limitedVideo = await add(member, "reel.mp4", "&visibility=public&maxViews=1", "video/mp4")
+    const prevIpHeader = process.env.HOST_IP_HEADER
+    process.env.HOST_IP_HEADER = "cf-connecting-ip"
+    try {
+      assert.equal((await fetch(at + "/raw/" + limitedVideo.share, { method: "HEAD", headers: { "cf-connecting-ip": "1.2.3.4" } })).status, 200)
+      assert.equal((await fetch(at + "/raw/" + limitedVideo.share, { headers: { range: "bytes=0-1", "cf-connecting-ip": "1.2.3.4" } })).status, 206)
+      assert.equal((await fetch(at + "/raw/" + limitedVideo.share, { headers: { range: "bytes=2-3", "cf-connecting-ip": "1.2.3.4" } })).status, 206)
+      assert.equal((await fetch(at + "/raw/" + limitedVideo.share, { headers: { range: "bytes=0-1", "cf-connecting-ip": "5.6.7.8" } })).status, 404)
+    } finally {
+      if (prevIpHeader === undefined) delete process.env.HOST_IP_HEADER
+      else process.env.HOST_IP_HEADER = prevIpHeader
+    }
     for (const url of ["/", "/login", "/raw/" + locked, "/raw/nothing-here", "/api/library", "/api/auth/get-session"])
       assert.equal((await fetch(at + url, { headers: { cookie } })).status, 404, url)
   } finally {

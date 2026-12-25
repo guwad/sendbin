@@ -49,16 +49,34 @@ const linkFor = ({ share, id, embedMode, extension }: Saved, origin: string) =>
  */
 export function createFilesServer() {
   const server = Fastify({ logger: false });
+  server.options("/raw/:token", async (_req, reply) =>
+    reply
+      .code(204)
+      .headers({
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, HEAD, OPTIONS",
+        "access-control-allow-headers": "Range, If-None-Match",
+        "access-control-max-age": "86400",
+      })
+      .send(),
+  );
   server.route<{ Params: { token: string }; Querystring: { download?: string } }>({
     url: "/raw/:token",
-    method: "GET",
-    exposeHeadRoute: false,
+    method: ["GET", "HEAD"],
     async handler(req, reply) {
       const download = req.query.download !== undefined;
       const range = req.headers.range;
+      const ipHeader = process.env.HOST_IP_HEADER?.toLowerCase();
+      const rawVisitor = ipHeader && req.headers[ipHeader];
+      const visitor = typeof rawVisitor === "string" ? rawVisitor.slice(0, 100) : "";
       const r = await storage.shared(
         new Request("http://localhost/" + (download ? "?download" : ""), {
-          headers: { ...(range ? { range } : {}), "if-none-match": String(req.headers["if-none-match"] || "") },
+          method: req.method,
+          headers: {
+            ...(range ? { range } : {}),
+            ...(visitor ? { "x-host-visitor": visitor } : {}),
+            "if-none-match": String(req.headers["if-none-match"] || ""),
+          },
         }),
         req.params.token,
       );
@@ -70,6 +88,7 @@ export function createFilesServer() {
         reply.removeHeader("content-disposition");
       reply.headers({
         "access-control-allow-origin": "*",
+        "access-control-expose-headers": "Content-Range, Content-Length",
         "cross-origin-resource-policy": "cross-origin",
         "referrer-policy": "no-referrer",
       });
