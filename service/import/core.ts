@@ -11,7 +11,7 @@ import { generateSlug } from "../../app/upload-options"
 import { createAuth } from "../../db/auth"
 import { createLink } from "../../db/invites"
 import { applyChanges, itemByShare, listItems, nameTaken } from "../../db/items"
-import { MAX_LINKS, webAddress } from "../../db/links"
+import { MAX_LINKS, siteFile, webAddress } from "../../db/links"
 import { database } from "../../db/runtime"
 import { legacyFiles, links, user } from "../../db/schema"
 
@@ -118,7 +118,7 @@ async function account(name: string, email: string, byOwner: boolean) {
     (await database().select({ id: user.id, role: user.role }).from(user).where(eq(user.email, address)))[0]
   const existing = await find()
   if (existing?.role === "owner" && !byOwner) throw Error("Only the owner can import into the owner's library.")
-  if (existing) return { id: existing.id, created: false }
+  if (existing) return { id: existing.id, role: existing.role, created: false }
   const [{ total }] = await database().select({ total: count() }).from(user)
   if (!total) throw Error(`Open ${NAME} in your browser and create the owner account first.`)
   await createAuth(
@@ -129,7 +129,7 @@ async function account(name: string, email: string, byOwner: boolean) {
   ).api.signUpEmail({
     body: { name: name.slice(0, 60) || address, email: address, password: randomBytes(32).toString("hex") },
   })
-  return { id: (await find())!.id, created: true }
+  return { ...(await find())!, created: true }
 }
 
 /** Adds one person's files and links to the account with this email. Safe to run again. */
@@ -248,15 +248,16 @@ export async function importPerson(person: Person, email: string, { log, step, s
   let space = self && person.links.length
     ? MAX_LINKS - (await database().select({ total: count() }).from(links).where(eq(links.owner, owner)))[0].total
     : Infinity
+  // A member's link must not answer for the whole site. Other codes with dots only come in with an administrator's import.
+  const trusted = target.role === "owner" || target.role === "admin"
   for (const link of person.links) {
     if (space <= 0) {
       refused++
       continue
     }
     const destination = webAddress(link.destination)
-    const validCode = self
-      ? /^[a-zA-Z0-9_-]{2,64}$/.test(link.code)
-      : !!link.code && link.code.length <= 200 && !/[/?#\s]/.test(link.code)
+    const validCode = !!link.code && link.code.length <= 200 && !/[/?#\s]/.test(link.code) &&
+      (trusted || !(self ? link.code.includes(".") : siteFile(link.code)))
     if (!destination || !validCode) {
       refused++
       continue

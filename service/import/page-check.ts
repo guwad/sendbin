@@ -153,23 +153,35 @@ export async function checkImportPage({ base, cookie, tmp }: { base: string; coo
   const listed = await (await fetch(base + "?format=name&name=taken.txt&visibility=public&slug=taken-share", {
     method: "POST", headers: { cookie, "x-host-ui": "1", "content-type": "text/plain" }, body: "real" })).json()
   assert.equal(await shorten({ owner: owner.id, destination: "https://example.org/real", code: "taken-link" }), "taken-link")
-  const csv = await mine("links", Buffer.from("code,url\ntaken-share,https://evil.example/\ntaken-link,https://evil.example/\nmine-only,https://example.org/ok\nrobots.txt,https://evil.example/\nfavicon.ico,https://evil.example/\n"))
+  const csv = await mine("links", Buffer.from("code,url\ntaken-share,https://evil.example/\ntaken-link,https://evil.example/\nmine-only,https://example.org/ok\nrobots.txt,https://evil.example/\nfavicon.ico,https://evil.example/\nx,https://example.org/short\nstraße,https://example.org/street\n"))
   assert.match(csv.lines!, /2 short links were left out because/)
   assert.match(csv.lines!, /2 short links could not be used/)
   assert.equal(await followLink("taken-share"), undefined)
   assert.equal(await followLink("taken-link"), "https://example.org/real")
   assert.equal(await followLink("mine-only"), "https://example.org/ok")
   assert.equal(await followLink("robots.txt"), undefined)
-  // Existing short links with dots only redirect when owned by an administrator
+  assert.equal(await followLink("x"), "https://example.org/short")
+  assert.equal(await followLink("straße"), "https://example.org/street")
+  // Only an administrator's link answers at an address that stands for the whole site
   await database().insert(links).values([
     { code: "robots.txt", owner: mover.id, destination: "https://evil.example/robots" },
-    { code: "admin.txt", owner: owner.id, destination: "https://example.org/admin" },
+    { code: "ads.txt", owner: owner.id, destination: "https://example.org/admin" },
   ])
   const { GET: topRoute } = await import("../../app/[first]/route")
   assert.equal((await topRoute(new Request(origin + "/robots.txt"), { params: Promise.resolve({ first: "robots.txt" }) })).status, 404)
-  const adminDot = await topRoute(new Request(origin + "/admin.txt"), { params: Promise.resolve({ first: "admin.txt" }) })
+  const adminDot = await topRoute(new Request(origin + "/ads.txt"), { params: Promise.resolve({ first: "ads.txt" }) })
   assert.deepEqual([adminDot.status, adminDot.headers.get("location")], [302, "https://example.org/admin"])
-  await database().delete(links).where(eq(links.code, "admin.txt"))
+  await database().delete(links).where(eq(links.code, "ads.txt"))
+  // Links that members got from an administrator's import keep their dots
+  const { importPerson } = await import("./core")
+  const old = (code: string) => ({ code, destination: "https://example.org/old" })
+  const lines: string[] = []
+  await importPerson({ name: "Mover", folders: [], files: [], notes: [], links: [old("notes.v2"), old("sitemap.xml")] }, "mover@example.org", { log: (line) => lines.push(line) })
+  assert.match(lines.join(), /1 short links could not be used/)
+  assert.equal(await followLink("notes.v2"), "https://example.org/old")
+  assert.equal(await followLink("sitemap.xml"), undefined)
+  await importPerson({ name: "Owner", folders: [], files: [], notes: [], links: [old("owner.v2")] }, owner.email, { log: () => {}, self: true })
+  assert.equal(await followLink("owner.v2"), "https://example.org/old", "Administrators can still import codes with dots for themselves")
 
   // An administrator moving everybody
   const root = fixtures(path.join(tmp, "page-fixtures"))

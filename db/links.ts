@@ -77,9 +77,13 @@ export async function removeLink(owner: string, code: string) {
   return rows.length > 0
 }
 
+/** Addresses that browsers, search engines and other services ask for by themselves. */
+export const siteFile = (code: string) =>
+  /^((robots|ads|app-ads|security|humans|llms|llms-full)\.txt|(favicon|index|apple-touch-icon[^.]*)\..+|sitemap[^.]*\.(xml|txt)(\.gz)?|(manifest|browserconfig|crossdomain|clientaccesspolicy|bingsiteauth)\.(json|xml)|(site|manifest)\.webmanifest|(sw|service-worker)\.js|(google|yandex_)[0-9a-f]+\.html)$/i.test(code)
+
 /** Where a short link goes. Counts the click, unless the link has expired or run out. */
 export async function followLink(code: string, countClick = true) {
-  const allowed = code.includes(".")
+  const allowed = siteFile(code)
     ? sql`exists (select 1 from ${user} where ${user.id} = ${links.owner} and ${user.role} in ('owner', 'admin'))`
     : undefined
   const usable = and(
