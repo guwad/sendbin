@@ -983,6 +983,8 @@ async function run() {
         await checkImportPage({ base, cookie, tmp });
       }
       {
+        const { checkWebBody } = await import("./web-body-check");
+        await checkWebBody();
         const { checkFeatures } = await import("./feature-check");
         await checkFeatures({ base, cookie, tmp });
         const { checkBuckets } = await import("./bucket-check");

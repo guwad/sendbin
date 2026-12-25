@@ -1,5 +1,6 @@
 import multipart from "@fastify/multipart";
 import { HashStore } from "./hash-store";
+import { skipRest, webBody } from "./web-body";
 import { Server as TusServer } from "@tus/server";
 import { database, identity, keyUser } from "../db/runtime";
 import { currentUser, withUser } from "../app/space";
@@ -16,8 +17,7 @@ import Fastify from "fastify";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PassThrough, Readable } from "node:stream";
-import type { IncomingMessage } from "node:http";
+import { Readable } from "node:stream";
 import * as storage from "../app/api/library/storage";
 import { resolveLinkOrigin } from "./domains";
 
@@ -34,21 +34,6 @@ async function readJson(stream: AsyncIterable<Buffer>) {
   } catch {
     return undefined;
   }
-}
-
-/** The body apart from its connection, so refusing an upload halfway does not cut off the answer. */
-function bodyOf(raw: IncomingMessage) {
-  const body = new PassThrough();
-  raw.once("close", () => {
-    if (!raw.readableEnded) body.destroy(new Error("Upload interrupted"));
-  });
-  return Readable.toWeb(raw.pipe(body)) as ReadableStream<Uint8Array>;
-}
-/** Lets go of what is still arriving. Left unread, it blocks the next request on this connection. */
-function skipRest(raw: IncomingMessage) {
-  if (raw.readableEnded) return;
-  raw.unpipe();
-  raw.resume();
 }
 
 type Saved = { share?: string; id: string; embedMode?: string; extension: string };
@@ -192,7 +177,7 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
         }
         body = Buffer.concat(chunks);
       } else if (method === "POST")
-        body = bodyOf(req.raw);
+        body = webBody(req.raw);
       const request = new Request("http://localhost" + req.raw.url, {
         method,
         headers,
@@ -265,7 +250,7 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
               "content-type": part.mimetype,
               "x-host-lock": String(req.headers["x-host-lock"] || ""),
             },
-            body: Readable.toWeb(part.file),
+            body: webBody(part.file),
             duplex: "half",
           } as RequestInit),
           undefined,
