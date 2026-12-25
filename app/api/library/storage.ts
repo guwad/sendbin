@@ -620,8 +620,9 @@ async function serveLink(req: Request, f: Item, proof?: string) {
   }
   const video = f.type.startsWith("video/") && f.blob;
   if (url.searchParams.has("poster")) {
+    if (f.maxViews) return error(404);
     if (video) return videoPoster(video);
-    if (f.maxViews || !f.blob || !f.type.startsWith("image/")) return error(404);
+    if (!f.blob || !f.type.startsWith("image/")) return error(404);
     const image = await serveThumb(path.join(dir(), f.blob), f.blob, false);
     if (!image) return error(404);
     image.headers.set("Cache-Control", "private,no-store");
@@ -636,6 +637,7 @@ async function serveLink(req: Request, f: Item, proof?: string) {
       embed: f.embed,
       embedMode: f.embedMode,
       shareExpiresAt: f.shareExpiresAt,
+      limited: !!f.maxViews,
       reports: policy().reports,
       theme: ownTheme(),
       view: preferences(),

@@ -27,6 +27,7 @@ export function sharePage(
     name: string
     type: string
     size: number
+    limited?: boolean
     dimensions?: {width:number; height:number}
     children?: SharedChild[]
     embed?: { title?: string; description?: string; color?: string; media?: boolean }
@@ -65,8 +66,8 @@ export function sharePage(
   const videoTags = video ? `
     <meta property="og:type" content="video.other">
     <meta property="og:url" content="${esc(page)}">
-    <meta property="og:image" content="${esc(page)}?poster">
-    <meta property="og:image:type" content="image/webp">
+    ${f.limited ? "" : `<meta property="og:image" content="${esc(page)}?poster">
+    <meta property="og:image:type" content="image/webp">`}
     <meta property="og:video:url" content="${esc(stream)}">
     <meta property="og:video:secure_url" content="${esc(stream)}">
     ${f.dimensions ? `<meta property="og:video:width" content="${f.dimensions.width}">

@@ -341,6 +341,14 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
   // One visitor's pieces of a video are one view, but only where visitors can be told apart
   const clip = await add(member, "clip.mp4", "&visibility=public&maxViews=2&type=video")
   await database().update(items).set({ type: "video/mp4" }).where(eq(items.id, clip.id))
+  const clipRow = await linkOf(clip.id)
+  const clipThumb = path.join(path.dirname(file), ".thumbs", clipRow.blob + ".webp")
+  fs.mkdirSync(path.dirname(clipThumb), { recursive: true })
+  fs.writeFileSync(clipThumb, "RIFFxxxxWEBPVP8 ")
+  assert.equal((await visit(clip.share + "?poster")).status, 404, "View-limited videos do not expose posters")
+  const { sharePage } = await import("../app/share-page")
+  const { defaults } = await import("../app/embed")
+  assert.ok(!(await sharePage({ name: "clip.mp4", type: "video/mp4", size: 10, limited: true }, "https://example.org/raw/x", defaults, { theme: PRESETS.Midnight }).text()).includes("?poster"))
   const piece = async (visitor?: string) => (await visit(clip.share, { range: "bytes=0-1", ...(visitor ? { "x-host-visitor": visitor } : {}) })).status
   assert.deepEqual([await piece("a"), await piece("a"), await piece("a"), await piece("b"), await piece("c"), await piece("a"), await piece()], [206, 206, 206, 206, 404, 206, 404])
   assert.equal((await linkOf(clip.id)).views, 2)
