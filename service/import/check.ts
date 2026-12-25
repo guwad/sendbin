@@ -233,6 +233,7 @@ export async function checkImports(root: string) {
   await importPerson({
     name: "Cycle",
     folders: [
+      { id: "cyc-0", name: "Inside", parent: "cyc-1", time: 1 },
       { id: "cyc-1", name: "One", parent: "cyc-2", time: 1 },
       { id: "cyc-2", name: "Two", parent: "cyc-1", time: 1 },
     ],
@@ -243,6 +244,7 @@ export async function checkImports(root: string) {
   zed = (await of("zed@example.org"))!
   const cyc1 = zed.items.find((item) => item.id === "cyc-1")!
   const cyc2 = zed.items.find((item) => item.id === "cyc-2")!
+  assert.equal(zed.items.find((item) => item.id === "cyc-0")!.parent, "cyc-1", "Folders inside a cycle keep their place")
   assert.ok(cyc1.parent === "root" || cyc2.parent === "root", "Imported folder cycle is broken")
   console.log("Zipline, XBackBone 3 and 4, Chibisafe, folder and link imports passed")
 }

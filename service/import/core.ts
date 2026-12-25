@@ -147,10 +147,12 @@ export async function importPerson(person: Person, email: string, { log, step, s
     if (!first || !parents.has(first)) return "root"
     const seen = new Set([id])
     for (let p: string | null | undefined = first; p && parents.has(p); p = parents.get(p)) {
-      if (seen.has(p)) {
+      if (p === id) {
         parents.set(id, null)
         return "root"
       }
+      // Leads into a cycle further up, which is broken at one of its own folders.
+      if (seen.has(p)) break
       seen.add(p)
     }
     return first
