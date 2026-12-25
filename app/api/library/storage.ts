@@ -785,16 +785,14 @@ export async function POST(
     let type = safeType(mime);
 
     // Optional Sharp image compression (when compression 1..99 is requested)
+    const rawFormat = url.searchParams.get("compressionFormat") || "default";
+    if (!["default", "jpg", "png", "webp", "avif"].includes(rawFormat))
+      return error(400);
+    const compFormat = rawFormat as CompressionFormat;
     const compression = Number(
       url.searchParams.get("compression") ||
-        (["jpg", "png", "webp", "avif"].includes(
-          url.searchParams.get("compressionFormat") || "",
-        )
-          ? 15
-          : 0),
+        (compFormat !== "default" ? 15 : 0),
     );
-    const compFormat = (url.searchParams.get("compressionFormat") ||
-      "default") as CompressionFormat;
     let finalBlob = blob;
     let finalSize = size;
     let finalName = name;
@@ -804,9 +802,11 @@ export async function POST(
       type.startsWith("image/") &&
       type !== "image/gif"
     ) {
+      const targetFmt = compFormat === "default" ? "jpg" : compFormat;
+      const convertedName = finalName.replace(/\.[^.]+$/, "") + "." + targetFmt;
+      if (blocked(convertedName, rules)) return error(415);
       try {
         const quality = Math.max(10, Math.min(95, 100 - compression));
-        const targetFmt = compFormat === "default" ? "jpg" : compFormat;
         const compTmp = path.join(dir(), id + ".comp");
         // One at a time and not for gigantic pictures, because this needs a lot of memory.
         const work = compressing.then(async () => {
@@ -837,7 +837,7 @@ export async function POST(
           avif: "image/avif",
         };
         type = mimeMap[targetFmt] || type;
-        finalName = finalName.replace(/\.[^.]+$/, "") + "." + targetFmt;
+        finalName = convertedName;
       } catch {
         // fallback to uncompressed original if sharp fails
       }
@@ -977,7 +977,7 @@ function cleanTags(value: unknown) {
   return [...tags.values()].slice(0, 20);
 }
 async function update(ids: string[], action: string, value: any, known: string | null) {
-  let refused = false;
+  let refused = 0;
   const done = new Map<"trash" | "restore" | "delete" | "share" | "unshare", string[]>();
   const note = (kind: "trash" | "restore" | "delete" | "share" | "unshare", name: string) =>
     void (done.get(kind) ?? done.set(kind, []).get(kind)!).push(name);
@@ -1005,7 +1005,7 @@ async function update(ids: string[], action: string, value: any, known: string |
           (i) => i.id === p && i.type === "folder" && !i.trash,
         );
         if (!folder || (action === "move" && target.includes(folder))) {
-          refused = true;
+          refused = 400;
           return items;
         }
         p = folder.parent;
@@ -1015,7 +1015,15 @@ async function update(ids: string[], action: string, value: any, known: string |
       ["folder", "rename"].includes(action) &&
       (!value?.trim() || value.length > 255)
     ) {
-      refused = true;
+      refused = 400;
+      return items;
+    }
+    if (
+      action === "rename" &&
+      target.some((i) => i.type !== "folder") &&
+      blocked(value)
+    ) {
+      refused = 415;
       return items;
     }
     if (action === "folder")
@@ -1087,7 +1095,7 @@ async function update(ids: string[], action: string, value: any, known: string |
       }
     return items;
   }, stored() ? async () => (await db()).itemsFor(currentUser(), ids, action, value) : read);
-  if (refused) return error();
+  if (refused) return error(refused);
   if (dropped.length) await discard(dropped);
   for (const [kind, names] of done) await log(kind, names[0], names.length);
   return known ? delta(known) : Response.json(await dashboardItems(stored() ? await read() : items));

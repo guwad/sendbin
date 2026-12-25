@@ -10,7 +10,7 @@ try {
   fs.mkdirSync(path.join(tmp, ".library"))
   fs.writeFileSync(path.join(tmp, ".library/index.json"), "[]")
   process.chdir(tmp)
-  const { GET, POST } = await import(
+  const { GET, POST, PATCH } = await import(
     pathToFileURL(path.join(root, "app/api/library/storage.ts"))
   )
   const headers = { host: "localhost", "x-host-ui": "1" }
@@ -70,6 +70,25 @@ try {
   const patient=execFileSync(process.execPath,["--import",pathToFileURL(path.join(root,"service/patient.mjs")).href,"-e",
     "console.log(require('http').createServer().requestTimeout, typeof fetch)"],{encoding:"utf8"})
   assert.equal(patient.trim(),"86400000 function")
+
+  // Blocked extensions hold on rename and image format conversion
+  fs.writeFileSync(".library/rules.json", JSON.stringify({ blocked: ["exe", "png"] }))
+  try {
+    const rename = await PATCH(new Request(url, {
+      method: "PATCH",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ action: "rename", ids: [id], value: "tool.exe" }),
+    }))
+    assert.equal(rename.status, 415)
+    assert.equal((await POST(new Request(url + "?name=pic.jpg&compression=50&compressionFormat=exe", {
+      method: "POST", headers: { ...headers, "content-type": "image/jpeg" }, body: jpg,
+    }))).status, 400)
+    assert.equal((await POST(new Request(url + "?name=pic.jpg&compression=50&compressionFormat=png", {
+      method: "POST", headers: { ...headers, "content-type": "image/jpeg" }, body: jpg,
+    }))).status, 415)
+  } finally {
+    fs.rmSync(".library/rules.json", { force: true })
+  }
 } finally {
   process.chdir(root)
   fs.rmSync(tmp, { recursive: true, force: true })
