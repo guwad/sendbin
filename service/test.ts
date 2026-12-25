@@ -358,6 +358,36 @@ async function run() {
           ),
       );
       assert.equal((await rules(0, [])).status, 204);
+      // Tus finish keeps 4xx reasons instead of turning them into 500, and client retry stops on taken slugs
+      const finishTus = async (meta: Record<string, string>) => {
+        const up = await relay("/api/tus", {
+          method: "POST",
+          headers: {
+            ...tusHeaders,
+            "Upload-Length": "4",
+            "Upload-Metadata": Object.entries(meta)
+              .map(([k, v]) => k + " " + Buffer.from(v).toString("base64"))
+              .join(","),
+          },
+        });
+        assert.equal(up.status, 201);
+        return relay(up.headers.get("location")!, {
+          method: "PATCH",
+          headers: {
+            ...tusHeaders,
+            "Content-Type": "application/offset+octet-stream",
+            "Upload-Offset": "0",
+          },
+          body: "test",
+        });
+      };
+      assert.equal((await finishTus({ filename: "one.txt", visibility: "public", slug: "tus-dup" })).status, 204);
+      const dup = await finishTus({ filename: "two.txt", visibility: "public", slug: "tus-dup" });
+      assert.deepEqual([dup.status, await dup.text()], [409, "slug-taken"]);
+      assert.equal((await finishTus({ filename: "bad.txt", domain: "evil.example" })).status, 400);
+      const { patient } = await import("../app/transfers");
+      assert.equal(patient.onShouldRetry(Object.assign(new Error(), { originalResponse: { getStatus: () => 409, getBody: () => "slug-taken" } })), false);
+      assert.equal(patient.onShouldRetry(Object.assign(new Error(), { originalResponse: { getStatus: () => 409, getBody: () => "Invalid offset" } })), true);
       console.log("Owner inventory and upload rules passed");
       const length =
         (process.env.TEST_LARGE === "1" ? 2048 : 11) * 1024 * 1024 + 51;

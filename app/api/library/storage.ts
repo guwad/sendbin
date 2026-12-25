@@ -875,7 +875,7 @@ export async function POST(
       return error(400);
     }
     if (publish && customSlug && (await shareTaken(customSlug))) {
-      return error(409);
+      return new Response("slug-taken", { status: 409 });
     }
     const format = (url.searchParams.get("format") || "random") as NameFormat;
     const expiresMs = Number(url.searchParams.get("expires") || 0);
@@ -933,7 +933,7 @@ export async function POST(
         else save([item, ...(await read())]);
       } catch (e) {
         // Somebody else took the link a moment ago.
-        if (stored() && (await db()).isDuplicate(e)) return error(409);
+        if (stored() && (await db()).isDuplicate(e)) return new Response("slug-taken", { status: 409 });
         throw e;
       }
       settle();

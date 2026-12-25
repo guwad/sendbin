@@ -435,8 +435,8 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
           staged,
           limits,
         ));
-        if (result.status === 413)
-          throw { status_code: 413, body: await result.text() };
+        if (result.status >= 400 && result.status < 500)
+          throw { status_code: result.status, body: await result.text() };
         if (!result.ok) {
           throw new Error(`Storage failed (${result.status})`);
         }

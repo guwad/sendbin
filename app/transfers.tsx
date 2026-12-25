@@ -10,7 +10,9 @@ export const patient = {
   retryDelays: [0, 1000, 3000, 5000, 10000, 20000, 30000, 45000],
   // Also while the browser says it is offline, where the library would give up at once.
   onShouldRetry(error: Error) {
-    const status = (error as { originalResponse?: { getStatus(): number } | null }).originalResponse?.getStatus() ?? 0;
+    const res = (error as { originalResponse?: { getStatus(): number; getBody?(): string } | null }).originalResponse;
+    const status = res?.getStatus() ?? 0;
+    if (status === 409 && res?.getBody?.() === "slug-taken") return false;
     return status < 400 || status >= 500 || status === 409 || status === 423;
   },
 };
@@ -202,9 +204,10 @@ export function useTransfers(refresh: () => Promise<void>, initialChunk: number)
             startXhr();
             return;
           }
+          const gone = status !== undefined && status >= 400 && status < 500;
           update(id, {
             reason: failure(status, response?.getBody?.()),
-            resumeUrl: tus.url || undefined,
+            resumeUrl: gone ? undefined : tus.url || undefined,
           });
           finish("Failed");
         },
@@ -310,6 +313,7 @@ export function useTransfers(refresh: () => Promise<void>, initialChunk: number)
                       update(j.id, {
                         status: "Waiting",
                         reason: undefined,
+                        resumeUrl: j.percent >= 100 ? undefined : j.resumeUrl,
                         percent: 0,
                       })
                     }
