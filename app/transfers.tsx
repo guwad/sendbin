@@ -16,6 +16,9 @@ export const patient = {
     return status < 400 || status >= 500 || status === 409 || status === 423;
   },
 };
+/** Where a failed upload can go on. What already arrived counts towards the storage limit until it is used or removed. */
+export const resumeAt = (url?: string | null, status?: number) =>
+  status === 404 || status === 410 ? undefined : url || undefined;
 export const fmt = (n: number) =>
   n >= 1073741824
     ? (n / 1073741824).toFixed(2) + " GB"
@@ -204,10 +207,9 @@ export function useTransfers(refresh: () => Promise<void>, initialChunk: number)
             startXhr();
             return;
           }
-          const gone = status !== undefined && status >= 400 && status < 500;
           update(id, {
             reason: failure(status, response?.getBody?.()),
-            resumeUrl: gone ? undefined : tus.url || undefined,
+            resumeUrl: resumeAt(tus.url, status),
           });
           finish("Failed");
         },
@@ -313,7 +315,6 @@ export function useTransfers(refresh: () => Promise<void>, initialChunk: number)
                       update(j.id, {
                         status: "Waiting",
                         reason: undefined,
-                        resumeUrl: j.percent >= 100 ? undefined : j.resumeUrl,
                         percent: 0,
                       })
                     }

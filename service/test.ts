@@ -439,7 +439,17 @@ async function run() {
       const dup = await finishTus({ filename: "two.txt", visibility: "public", slug: "tus-dup" });
       assert.deepEqual([dup.status, await dup.text()], [409, "slug-taken"]);
       assert.equal((await finishTus({ filename: "bad.txt", domain: "evil.example" })).status, 400);
-      const { patient } = await import("../app/transfers");
+      const { patient, resumeAt } = await import("../app/transfers");
+      // A failed upload is continued, also after signing in again, and starts over by itself when the server let go of it
+      for (const status of [undefined, 401, 409, 413, 423, 500]) assert.equal(resumeAt("/api/tus/x", status), "/api/tus/x");
+      assert.equal(resumeAt("/api/tus/x", 404), undefined);
+      const retried = await new Promise<string>((resolve, reject) => {
+        const again = new Upload(Buffer.from("again"), {
+          ...options, ...patient, uploadUrl: new URL("/api/tus/finished-long-ago", base).href, onError: reject, onSuccess: () => resolve(again.url!),
+        });
+        again.start();
+      });
+      assert.ok(!retried.endsWith("finished-long-ago"));
       assert.equal(patient.onShouldRetry(Object.assign(new Error(), { originalResponse: { getStatus: () => 409, getBody: () => "slug-taken" } })), false);
       assert.equal(patient.onShouldRetry(Object.assign(new Error(), { originalResponse: { getStatus: () => 409, getBody: () => "Invalid offset" } })), true);
       console.log("Owner inventory and upload rules passed");
