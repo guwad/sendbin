@@ -2,7 +2,7 @@
 
 Versions follow [semantic versioning](https://semver.org). Anything you have to do by hand when updating is listed under **Before you update**.
 
-## Unreleased
+## 1.0.3
 
 **Before you update**
 
