@@ -5,6 +5,9 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { diskFull } from "../app/api/library/storage";
 
+/** How much of a refused chunk is still read, so the sender gets the reason and not a dead connection. */
+const LEFTOVER = 128 * 1048576;
+
 /** Hashes chunks as they arrive so a finished upload does not have to be read again. */
 export class HashStore extends FileStore {
   private running = new Map<string, { hash: Hash; bytes: number }>();
@@ -22,13 +25,24 @@ export class HashStore extends FileStore {
     const state =
       offset === 0 ? { hash: createHash("sha256"), bytes: 0 }
         : known?.bytes === offset ? known : undefined;
-    let sinceCheck = 0;
+    // Checked right away, because chunks can be smaller than the steps in between.
+    let sinceCheck = 1048576;
+    let full = false;
     async function* tap() {
+      let skipped = 0;
       for await (const part of readable) {
+        if (full) {
+          skipped += part.length;
+          if (skipped > LEFTOVER) break;
+          continue;
+        }
         sinceCheck += part.length;
         if (sinceCheck >= 1048576) {
           sinceCheck = 0;
-          if (await diskFull(0)) throw { status_code: 413, body: "disk-full" };
+          if (await diskFull(0)) {
+            full = true;
+            continue;
+          }
         }
         if (state) {
           state.hash.update(part);
@@ -38,6 +52,8 @@ export class HashStore extends FileStore {
       }
     }
     const end = await super.write(Readable.from(tap(), { objectMode: false }), id, offset);
+    // Thrown here, because the store replaces errors from inside a write with one of its own.
+    if (full) throw Object.assign(new Error("Disk full"), { status_code: 413, body: "disk-full" });
     // A failed or partial write never gets here with matching counts, so finish() rereads the file.
     if (state && end === state.bytes) this.running.set(id, state);
     return end;

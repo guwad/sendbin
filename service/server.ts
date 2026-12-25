@@ -16,7 +16,8 @@ import Fastify from "fastify";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
+import type { IncomingMessage } from "node:http";
 import * as storage from "../app/api/library/storage";
 import { resolveLinkOrigin } from "./domains";
 
@@ -33,6 +34,21 @@ async function readJson(stream: AsyncIterable<Buffer>) {
   } catch {
     return undefined;
   }
+}
+
+/** The body apart from its connection, so refusing an upload halfway does not cut off the answer. */
+function bodyOf(raw: IncomingMessage) {
+  const body = new PassThrough();
+  raw.once("close", () => {
+    if (!raw.readableEnded) body.destroy(new Error("Upload interrupted"));
+  });
+  return Readable.toWeb(raw.pipe(body)) as ReadableStream<Uint8Array>;
+}
+/** Lets go of what is still arriving. Left unread, it blocks the next request on this connection. */
+function skipRest(raw: IncomingMessage) {
+  if (raw.readableEnded) return;
+  raw.unpipe();
+  raw.resume();
 }
 
 type Saved = { share?: string; id: string; embedMode?: string; extension: string };
@@ -176,7 +192,7 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
         }
         body = Buffer.concat(chunks);
       } else if (method === "POST")
-        body = Readable.toWeb(req.raw) as ReadableStream<Uint8Array>;
+        body = bodyOf(req.raw);
       const request = new Request("http://localhost" + req.raw.url, {
         method,
         headers,
@@ -185,16 +201,12 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
       } as RequestInit);
       const limits = method === "POST" ? await limitsFor(users.get(req.raw)!) : undefined;
       const result = await asUser(req, () =>
-        method === "POST" ? storage.POST(request, undefined, limits) : storage[method](request),
+        method === "POST"
+          ? storage.POST(request, undefined, limits).finally(() => skipRest(req.raw))
+          : storage[method](request),
       );
       reply.code(result.status);
       result.headers.forEach((v, k) => reply.header(k, v));
-      if (method === "POST" && !req.raw.readableEnded) {
-        const len = Number(req.headers["content-length"]);
-        if (len > 0 && len <= 2 * 1048576 && request.body && !request.body.locked)
-          await request.arrayBuffer().catch(() => {});
-        else reply.header("connection", "close");
-      }
       return reply.send(
         result.body
           ? Readable.fromWeb(
@@ -258,11 +270,8 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
           } as RequestInit),
           undefined,
           limits,
-        ));
-        if (!result.ok) {
-          part.file.resume();
-          return reply.code(result.status).send(await result.text());
-        }
+        ).finally(() => skipRest(req.raw)));
+        if (!result.ok) return reply.code(result.status).send(await result.text());
         const saved: Saved = await result.json();
         return { url: linkFor(saved, linkOrigin), public: !!saved.share };
       },

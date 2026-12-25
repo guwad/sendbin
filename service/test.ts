@@ -357,7 +357,61 @@ async function run() {
             /^[a-zA-Z0-9]{6}\.txt$/.test(item.name),
           ),
       );
+      // A refused upload gets its reason while data is still coming, and the next request is not held up
+      const bytes = (left: number) =>
+        new ReadableStream({
+          pull(c) {
+            if (left <= 0) return c.close();
+            c.enqueue(new Uint8Array(Math.min(65536, left)));
+            left -= 65536;
+          },
+        });
+      const large = (size: number, length: boolean) =>
+        fetch(base + "?name=large.bin", {
+          method: "POST",
+          headers: { ...headers, ...(length ? { "content-length": String(size) } : {}) },
+          body: bytes(size),
+          duplex: "half",
+          signal: AbortSignal.timeout(10000),
+        } as RequestInit);
+      const { key: uploadKey } = await auth()!.api.createApiKey({ body: { name: "refused" }, headers: new Headers(sessionHeaders) });
+      const multipart = () => {
+        const form = new FormData();
+        form.append("file", new Blob([Buffer.alloc(20 * 1048576)]), "large.bin");
+        return fetch(new URL("/api/upload", base), {
+          method: "POST", headers: { authorization: "Bearer " + uploadKey }, body: form, signal: AbortSignal.timeout(10000),
+        });
+      };
+      for (let i = 0; i < 4; i++) {
+        for (const size of [20 * 1048576, 1900000])
+          for (const length of [true, false]) assert.equal((await large(size, length)).status, 413);
+        assert.equal((await multipart()).status, 413);
+      }
       assert.equal((await rules(0, [])).status, 204);
+      // A full disk is told apart from a broken upload, and what arrived can be continued later
+      const longUpload = await relay("/api/tus", { method: "POST", headers: { ...tusHeaders, "Upload-Length": String(8 * 1048576) } });
+      const statfs = fs.promises.statfs;
+      const space = (bytes: number) => {
+        fs.promises.statfs = (async (at: string) => ({ ...(await statfs(at)), bsize: 1, bavail: 536870912 + bytes })) as unknown as typeof statfs;
+      };
+      const chunk = (offset: number, size: number) =>
+        relay(longUpload.headers.get("location")!, {
+          method: "PATCH",
+          headers: { ...tusHeaders, "Content-Type": "application/offset+octet-stream", "Upload-Offset": String(offset) },
+          body: Buffer.alloc(size),
+        });
+      try {
+        space(100 * 1048576);
+        assert.equal((await chunk(0, 1000)).status, 204);
+        space(-1);
+        for (const size of [1000, 6 * 1048576]) {
+          const refused = await chunk(1000, size);
+          assert.deepEqual([refused.status, await refused.text()], [413, "disk-full"]);
+        }
+      } finally {
+        fs.promises.statfs = statfs;
+      }
+      assert.equal((await chunk(1000, 8 * 1048576 - 1000)).status, 204, "Continues once there is room");
       // Tus finish keeps 4xx reasons instead of turning them into 500, and client retry stops on taken slugs
       const finishTus = async (meta: Record<string, string>) => {
         const up = await relay("/api/tus", {
