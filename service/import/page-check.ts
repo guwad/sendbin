@@ -7,7 +7,7 @@ import { acceptLink, createLink, findLink } from "../../db/invites"
 import { itemByShare, listItems } from "../../db/items"
 import { followLink, shorten } from "../../db/links"
 import { database } from "../../db/runtime"
-import { user } from "../../db/schema"
+import { links, user } from "../../db/schema"
 import { fixtures } from "./check"
 import { expireImports } from "./jobs"
 
@@ -144,11 +144,23 @@ export async function checkImportPage({ base, cookie, tmp }: { base: string; coo
   const listed = await (await fetch(base + "?format=name&name=taken.txt&visibility=public&slug=taken-share", {
     method: "POST", headers: { cookie, "x-host-ui": "1", "content-type": "text/plain" }, body: "real" })).json()
   assert.equal(await shorten({ owner: owner.id, destination: "https://example.org/real", code: "taken-link" }), "taken-link")
-  const csv = await mine("links", Buffer.from("code,url\ntaken-share,https://evil.example/\ntaken-link,https://evil.example/\nmine-only,https://example.org/ok\n"))
+  const csv = await mine("links", Buffer.from("code,url\ntaken-share,https://evil.example/\ntaken-link,https://evil.example/\nmine-only,https://example.org/ok\nrobots.txt,https://evil.example/\nfavicon.ico,https://evil.example/\n"))
   assert.match(csv.lines!, /2 short links were left out because/)
+  assert.match(csv.lines!, /2 short links could not be used/)
   assert.equal(await followLink("taken-share"), undefined)
   assert.equal(await followLink("taken-link"), "https://example.org/real")
   assert.equal(await followLink("mine-only"), "https://example.org/ok")
+  assert.equal(await followLink("robots.txt"), undefined)
+  // Existing short links with dots only redirect when owned by an administrator
+  await database().insert(links).values([
+    { code: "robots.txt", owner: mover.id, destination: "https://evil.example/robots" },
+    { code: "admin.txt", owner: owner.id, destination: "https://example.org/admin" },
+  ])
+  const { GET: topRoute } = await import("../../app/[first]/route")
+  assert.equal((await topRoute(new Request(origin + "/robots.txt"), { params: Promise.resolve({ first: "robots.txt" }) })).status, 404)
+  const adminDot = await topRoute(new Request(origin + "/admin.txt"), { params: Promise.resolve({ first: "admin.txt" }) })
+  assert.deepEqual([adminDot.status, adminDot.headers.get("location")], [302, "https://example.org/admin"])
+  await database().delete(links).where(eq(links.code, "admin.txt"))
 
   // An administrator moving everybody
   const root = fixtures(path.join(tmp, "page-fixtures"))

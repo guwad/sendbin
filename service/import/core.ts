@@ -240,7 +240,10 @@ export async function importPerson(person: Person, email: string, { log, step, s
       continue
     }
     const destination = webAddress(link.destination)
-    if (!destination || !link.code || link.code.length > 200 || /[/?#\s]/.test(link.code)) {
+    const validCode = self
+      ? /^[a-zA-Z0-9_-]{2,64}$/.test(link.code)
+      : !!link.code && link.code.length <= 200 && !/[/?#\s]/.test(link.code)
+    if (!destination || !validCode) {
       refused++
       continue
     }

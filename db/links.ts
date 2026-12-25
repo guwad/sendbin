@@ -2,7 +2,7 @@ import { and, count, desc, eq, gt, isNull, or, sql } from "drizzle-orm"
 import { generateSlug } from "../app/upload-options"
 import { isDuplicate, nameTaken } from "./items"
 import { database } from "./runtime"
-import { links } from "./schema"
+import { links, user } from "./schema"
 
 export const MAX_LINKS = 10000
 
@@ -79,12 +79,16 @@ export async function removeLink(owner: string, code: string) {
 
 /** Where a short link goes. Counts the click, unless the link has expired or run out. */
 export async function followLink(code: string) {
+  const allowed = code.includes(".")
+    ? sql`exists (select 1 from ${user} where ${user.id} = ${links.owner} and ${user.role} in ('owner', 'admin'))`
+    : undefined
   const [row] = await database()
     .update(links)
     .set({ clicks: sql`${links.clicks} + 1` })
     .where(
       and(
         eq(links.code, code),
+        allowed,
         or(isNull(links.expiresAt), gt(links.expiresAt, new Date())),
         or(isNull(links.maxClicks), sql`${links.clicks} < ${links.maxClicks}`),
       ),
