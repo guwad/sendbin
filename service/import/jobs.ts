@@ -248,6 +248,7 @@ async function work(job: Job, chosen: { person: Person; email: string }[], byOwn
         step: () => job.done++,
         self: job.scope === "mine",
         byOwner,
+        actor: job.owner,
         limits,
       })
       job.results.push({ name: person.name, email, lines, link })

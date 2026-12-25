@@ -3,8 +3,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { ZipFile } from "yazl"
-import { createLink } from "../../db/invites"
-import { acceptLink } from "../../db/invites"
+import { acceptLink, createLink, findLink } from "../../db/invites"
 import { itemByShare, listItems } from "../../db/items"
 import { followLink, shorten } from "../../db/links"
 import { database } from "../../db/runtime"
@@ -170,6 +169,33 @@ export async function checkImportPage({ base, cookie, tmp }: { base: string; coo
   for (let i = 0; i < 50 && fs.readdirSync(path.join(tmp, ".private-library", "imports")).length; i++) await new Promise((done) => setTimeout(done, 100))
   assert.deepEqual(fs.readdirSync(path.join(tmp, ".private-library", "imports")), [])
   await call(cookie, "everyone", { action: "cancel" })
+
+  // Setup links from an import end when the administrator who ran it loses access
+  const adminInvite = await createLink({ createdBy: owner.id, role: "admin", days: 1 })
+  const adminJoined = await acceptLink(adminInvite.split("/invite/")[1], { name: "ImpAdmin", email: "impadmin@example.org", password: "impadmin-password" })
+  const impAdminCookie = adminJoined.headers!.getSetCookie()[0].split(";")[0]
+  const [impAdmin] = await database().select().from(user).where(eq(user.email, "impadmin@example.org"))
+  const { body: adminJob } = await call(impAdminCookie, "everyone", { action: "begin" })
+  assert.equal((await send(impAdminCookie, adminJob.id, "source", "export.json", fs.readFileSync(path.join(root, "zipline/export.json")))).status, 201)
+  for (const name of fs.readdirSync(path.join(root, "zipline/uploads")))
+    assert.equal((await send(impAdminCookie, adminJob.id, "file", name, fs.readFileSync(path.join(root, "zipline/uploads", name)))).status, 201)
+  assert.equal((await call(impAdminCookie, "everyone", { action: "preview", id: adminJob.id, service: "zipline" })).status, 200)
+  assert.equal((await call(impAdminCookie, "everyone", { action: "start", id: adminJob.id, targets: ["", "impyan@example.org"] })).status, 200)
+  const adminMoved = await finish(impAdminCookie, "everyone")
+  const setupToken = adminMoved.results[0].link.split("/invite/")[1]
+  assert.ok(await findLink(setupToken))
+  const { POST: manageUsers } = await import("../../app/api/users/route")
+  assert.equal((await manageUsers(new Request(origin + "/api/users", {
+    method: "POST",
+    headers: { cookie, origin, "x-host-ui": "1", "content-type": "application/json" },
+    body: JSON.stringify({ action: "role", id: impAdmin.id, value: "user" }),
+  }))).status, 204)
+  assert.equal(await findLink(setupToken), null, "Demoting the importing admin revokes their setup links")
+  assert.equal((await acceptLink(setupToken, { password: "new-password-123" })).status, 410)
+  for (const email of ["impadmin@example.org", "impyan@example.org"]) {
+    const [row] = await database().select().from(user).where(eq(user.email, email))
+    assert.equal((await fetch(new URL("/api/users/" + row.id, base), { method: "DELETE", headers: { cookie, origin, "x-host-ui": "1" } })).status, 204)
+  }
 
   // Nobody came back
   const { body: idle } = await call(member, "mine", { action: "begin" })

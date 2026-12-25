@@ -61,6 +61,8 @@ export type Options = {
   self?: boolean
   /** Whether the owner started this. Nobody else may add things to the owner's library. */
   byOwner?: boolean
+  /** Who ran the import, so generated setup links end if their access does. */
+  actor?: string
   limits?: Limits
 }
 
@@ -131,7 +133,7 @@ async function account(name: string, email: string, byOwner: boolean) {
 }
 
 /** Adds one person's files and links to the account with this email. Safe to run again. */
-export async function importPerson(person: Person, email: string, { log, step, self, byOwner, limits }: Options) {
+export async function importPerson(person: Person, email: string, { log, step, self, byOwner, actor, limits }: Options) {
   const target = await account(person.name, email, !!byOwner || !!self)
   const owner = target.id
   const dir = path.resolve(userDir(owner))
@@ -280,6 +282,6 @@ export async function importPerson(person: Person, email: string, { log, step, s
   if (held.disk) log(`  ${held.disk} files were left out because this server is full. Make room and run the import again`)
   if (refused) log(`  ${refused} short links could not be used and were left out`)
   return {
-    link: target.created ? await createLink({ createdBy: owner, userId: owner, days: 7 }) : undefined,
+    link: target.created ? await createLink({ createdBy: actor ?? owner, userId: owner, days: 7 }) : undefined,
   }
 }
