@@ -405,6 +405,29 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
   for (let i = 0; i < 10; i++) assert.equal(await guess("wrong" + i, "2.2.2.2"), 401)
   assert.equal(await guess("pw2", "2.2.2.2"), 429)
   assert.equal(await guess("pw", "3.3.3.3"), 200)
+  // Revoking or trashing clears link passwords, and restoring from Trash never exposes an unlocked link
+  const addLocked = async (name: string, more = "") => (await (await fetch(base + "?name=" + name + "&visibility=public" + more, {
+    method: "POST", headers: { cookie: member, "x-host-ui": "1", "content-type": "text/plain", "x-host-lock": "pw" }, body: name,
+  })).json()) as { id: string; share: string }
+  const lockRevoke = await addLocked("lock-revoke.txt")
+  assert.equal((await visit(lockRevoke.share)).status, 401)
+  assert.equal((await changeFiles([lockRevoke.id], "revoke")).status, 200)
+  assert.deepEqual([(await linkOf(lockRevoke.id)).share, (await linkOf(lockRevoke.id)).passwordHash], [null, null])
+  assert.equal((await changeFiles([lockRevoke.id], "publish")).status, 200)
+  assert.equal((await visit((await linkOf(lockRevoke.id)).share!)).status, 200)
+  const lockTrash = await addLocked("lock-trash.txt")
+  assert.equal((await changeFiles([lockTrash.id], "trash")).status, 200)
+  assert.equal((await visit(lockTrash.share)).status, 404)
+  assert.equal((await changeFiles([lockTrash.id], "trash")).status, 200)
+  assert.deepEqual([(await linkOf(lockTrash.id)).trash, (await linkOf(lockTrash.id)).share, (await linkOf(lockTrash.id)).passwordHash], [false, null, null])
+  assert.equal((await visit(lockTrash.share)).status, 404, "Restoring a trashed file never restores a public link")
+  const vault = ((await (await patch("folder", ["root"], "Vault")).json()) as any[]).find((row) => row.name === "Vault").id as string
+  const lockInVault = await addLocked("lock-vault.txt", "&parent=" + vault)
+  assert.equal((await changeFiles([vault], "trash")).status, 200)
+  assert.equal((await visit(lockInVault.share)).status, 404)
+  assert.equal((await changeFiles([vault], "trash")).status, 200)
+  assert.equal((await visit(lockInVault.share)).status, 401, "Restoring a trashed folder keeps the child file password")
+  assert.equal((await visit(lockInVault.share, { "x-host-password": "pw" })).status, 200)
   // Interrupted uploads from earlier checks leave a dead connection in the pool. This uses it up.
   await Promise.allSettled(Array.from({ length: 12 }, () => visit("nothing-here")))
   const crowd = await Promise.all(Array.from({ length: 12 }, (_, i) => guess("many" + i, "4.4.4." + i)))

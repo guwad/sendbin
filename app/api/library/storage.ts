@@ -586,6 +586,16 @@ function ended(f: Item, req?: Request) {
 async function openLink(req: Request, file: Item, extension: string) {
   if (ended(file, req)) return error(404);
   if (extension && (file.type === "folder" || suffix(file.name).toLowerCase() !== extension.toLowerCase())) return error(404);
+  const { getItem } = await db();
+  const owner = currentUser();
+  let p = file.parent;
+  const seen = new Set<string>();
+  while (p !== "root") {
+    const parent = seen.has(p) ? undefined : await getItem(owner, p);
+    if (!parent || parent.trash) return error(404);
+    seen.add(p);
+    p = parent.parent;
+  }
   if (!file.passwordHash) return serveLink(req, file);
   const pw = req.headers.get("x-host-password");
   if (!pw) return error(401);
@@ -599,17 +609,9 @@ async function openLink(req: Request, file: Item, extension: string) {
   return typeof proof === "number" ? error(proof) : serveLink(req, file, proof);
 }
 async function serveLink(req: Request, f: Item, proof?: string) {
-  const { countView, getItem, itemsIn } = await db();
+  const { countView, itemsIn } = await db();
   const owner = currentUser();
   if ((!f.blob && f.type !== "folder") || ended(f, req)) return error(404);
-  let p = f.parent;
-  const seen = new Set<string>();
-  while (p !== "root") {
-    const parent = seen.has(p) ? undefined : await getItem(owner, p);
-    if (!parent || parent.trash) return error(404);
-    seen.add(p);
-    p = parent.parent;
-  }
   const url = new URL(req.url);
   if (f.passwordHash && f.passwordHash !== proof) return error(401);
   if(f.type==="folder"){
@@ -976,7 +978,7 @@ export async function unshareFile(id: string, actor: string) {
   return exclusive(async () => {
     const item = await (await db()).getItem(currentUser(), id);
     if (!item?.share) return false;
-    const { share: _share, legacyPublic: _public, shareExpiresAt: _expires, ...rest } = item;
+    const { share: _share, legacyPublic: _public, shareExpiresAt: _expires, passwordHash: _password, ...rest } = item;
     await (await db()).applyChanges(currentUser(), [rest]);
     await log("file-unshare", item.name, 1, actor);
     return true;
@@ -1096,6 +1098,7 @@ async function update(ids: string[], action: string, value: any, known: string |
           delete i.legacyPublic;
           delete i.share;
           delete i.shareExpiresAt;
+          delete i.passwordHash;
         }
         if (action === "embed") {
           if (!value || typeof value !== "object") {
