@@ -141,6 +141,20 @@ export async function importPerson(person: Person, email: string, { log, step, s
   const have = new Set((await listItems(owner)).map((item) => item.id))
 
   const folderIds = new Set(person.folders.map((row) => row.id))
+  const parents = new Map(person.folders.map((row) => [row.id, row.parent && row.parent !== row.id ? row.parent : null]))
+  const safeParent = (id: string) => {
+    const first = parents.get(id)
+    if (!first || !parents.has(first)) return "root"
+    const seen = new Set([id])
+    for (let p: string | null | undefined = first; p && parents.has(p); p = parents.get(p)) {
+      if (seen.has(p)) {
+        parents.set(id, null)
+        return "root"
+      }
+      seen.add(p)
+    }
+    return first
+  }
   await applyChanges(
     owner,
     person.folders
@@ -148,7 +162,7 @@ export async function importPerson(person: Person, email: string, { log, step, s
       .map((row) => ({
         id: row.id,
         name: row.name.trim().slice(0, 255) || "Folder",
-        parent: row.parent && folderIds.has(row.parent) && row.parent !== row.id ? row.parent : "root",
+        parent: safeParent(row.id),
         type: "folder",
         size: 0,
         time: row.time,

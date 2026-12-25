@@ -867,7 +867,12 @@ export async function POST(
       }
     }
 
-    const password = decodeURIComponent(req.headers.get("x-host-lock") || "");
+    let password: string;
+    try {
+      password = decodeURIComponent(req.headers.get("x-host-lock") || "");
+    } catch {
+      return error(400);
+    }
     const passwordHash =
       publish && password ? await derive(id, password) : undefined;
     const customSlug = url.searchParams.get("slug")?.trim() || "";
@@ -1025,7 +1030,13 @@ async function update(ids: string[], action: string, value: any, known: string |
     const target = items.filter((i) => wanted.has(i.id));
     if (action === "folder" || action === "move") {
       let p = action === "folder" ? ids[0] : value;
+      const seen = new Set<string>();
       while (p !== "root") {
+        if (seen.has(p)) {
+          refused = 400;
+          return items;
+        }
+        seen.add(p);
         const folder = items.find(
           (i) => i.id === p && i.type === "folder" && !i.trash,
         );
@@ -1038,7 +1049,7 @@ async function update(ids: string[], action: string, value: any, known: string |
     }
     if (
       ["folder", "rename"].includes(action) &&
-      (!value?.trim() || value.length > 255)
+      (typeof value !== "string" || !value.trim() || value.length > 255)
     ) {
       refused = 400;
       return items;

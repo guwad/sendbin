@@ -112,6 +112,35 @@ try {
   } finally {
     fs.promises.statfs = realStatfs
   }
+
+  // Malformed x-host-lock and non-string PATCH values return 400 instead of throwing
+  assert.equal((await POST(new Request(url + "?name=badlock.txt", {
+    method: "POST", headers: { ...headers, "x-host-lock": "%ZZ" }, body: "x",
+  }))).status, 400)
+  for (const [action, value] of [["rename", 123], ["folder", {}]]) {
+    assert.equal((await PATCH(new Request(url, {
+      method: "PATCH",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ action, ids: [action === "folder" ? "root" : id], value }),
+    }))).status, 400)
+  }
+  // Cyclic folder parents refuse cleanly instead of hanging
+  const currentIndex = JSON.parse(fs.readFileSync(index, "utf8"))
+  currentIndex.push(
+    { id: "cyc-a", name: "A", type: "folder", parent: "cyc-b", size: 0, time: 1 },
+    { id: "cyc-b", name: "B", type: "folder", parent: "cyc-a", size: 0, time: 1 },
+  )
+  fs.writeFileSync(index, JSON.stringify(currentIndex))
+  assert.equal((await PATCH(new Request(url, {
+    method: "PATCH",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ action: "move", ids: [id], value: "cyc-a" }),
+  }))).status, 400)
+  assert.equal((await PATCH(new Request(url, {
+    method: "PATCH",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ action: "folder", ids: ["cyc-a"], value: "Child" }),
+  }))).status, 400)
 } finally {
   process.chdir(root)
   fs.rmSync(tmp, { recursive: true, force: true })

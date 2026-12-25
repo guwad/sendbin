@@ -228,5 +228,21 @@ export async function checkImports(root: string) {
   assert.equal(await followLink("two"), "https://example.org/b")
   await assert.rejects(go("xbackbone", at("links.csv"), at("plain")), /not an SQLite database/)
   assert.ok(!JSON.stringify([zed.items, xavier.items]).includes("secret"))
+  // Multi-node folder cycles in an import are broken instead of saved as a cycle
+  const { importPerson } = await import("./core")
+  await importPerson({
+    name: "Cycle",
+    folders: [
+      { id: "cyc-1", name: "One", parent: "cyc-2", time: 1 },
+      { id: "cyc-2", name: "Two", parent: "cyc-1", time: 1 },
+    ],
+    files: [],
+    links: [],
+    notes: [],
+  }, "zed@example.org", { log: () => {}, byOwner: true })
+  zed = (await of("zed@example.org"))!
+  const cyc1 = zed.items.find((item) => item.id === "cyc-1")!
+  const cyc2 = zed.items.find((item) => item.id === "cyc-2")!
+  assert.ok(cyc1.parent === "root" || cyc2.parent === "root", "Imported folder cycle is broken")
   console.log("Zipline, XBackBone 3 and 4, Chibisafe, folder and link imports passed")
 }
