@@ -78,21 +78,25 @@ export async function removeLink(owner: string, code: string) {
 }
 
 /** Where a short link goes. Counts the click, unless the link has expired or run out. */
-export async function followLink(code: string) {
+export async function followLink(code: string, countClick = true) {
   const allowed = code.includes(".")
     ? sql`exists (select 1 from ${user} where ${user.id} = ${links.owner} and ${user.role} in ('owner', 'admin'))`
     : undefined
-  const [row] = await database()
-    .update(links)
-    .set({ clicks: sql`${links.clicks} + 1` })
-    .where(
-      and(
-        eq(links.code, code),
-        allowed,
-        or(isNull(links.expiresAt), gt(links.expiresAt, new Date())),
-        or(isNull(links.maxClicks), sql`${links.clicks} < ${links.maxClicks}`),
-      ),
-    )
-    .returning({ destination: links.destination })
+  const usable = and(
+    eq(links.code, code),
+    allowed,
+    or(isNull(links.expiresAt), gt(links.expiresAt, new Date())),
+    or(isNull(links.maxClicks), sql`${links.clicks} < ${links.maxClicks}`),
+  )
+  const [row] = countClick
+    ? await database()
+        .update(links)
+        .set({ clicks: sql`${links.clicks} + 1` })
+        .where(usable)
+        .returning({ destination: links.destination })
+    : await database()
+        .select({ destination: links.destination })
+        .from(links)
+        .where(usable)
   return row?.destination
 }

@@ -5,7 +5,7 @@ import path from "node:path"
 import { eq } from "drizzle-orm"
 import { itemByShare } from "../db/items"
 import { auth, database, keyUser } from "../db/runtime"
-import { events, items, session, user } from "../db/schema"
+import { events, items, links, session, user } from "../db/schema"
 import { createFilesServer } from "./server"
 
 const origin = "http://localhost:3481"
@@ -369,6 +369,20 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
   globalThis.fetch = realFetch
   assert.deepEqual([asked2.status, asked2.body, asked2.headers.get("content-length"), sent], [200, null, "16", ["HEAD"]])
   assert.deepEqual([(await visit(peek.share)).status, (await visit(peek.share)).status], [200, 404])
+  // HEAD requests on short links do not consume clicks or maxClicks
+  await database().insert(links).values({ code: "oneclick", owner: memberId, destination: "https://example.org/once", maxClicks: 1 })
+  const { GET: shortRoute } = await import("../app/s/[token]/route")
+  const { GET: rootRoute } = await import("../app/[first]/route")
+  assert.equal((await shortRoute(new Request(origin + "/s/oneclick", { method: "HEAD" }), { params: Promise.resolve({ token: "oneclick" }) })).status, 302)
+  assert.equal((await rootRoute(new Request(origin + "/oneclick", { method: "HEAD" }), { params: Promise.resolve({ first: "oneclick" }) })).status, 302)
+  assert.equal((await database().select().from(links).where(eq(links.code, "oneclick")))[0].clicks, 0)
+  assert.equal((await shortRoute(new Request(origin + "/s/oneclick"), { params: Promise.resolve({ token: "oneclick" }) })).status, 302)
+  globalThis.fetch = (at, options) => realFetch(String(at).replace("http://127.0.0.1:3483", new URL(base).origin), options)
+  try {
+    assert.equal((await shortRoute(new Request(origin + "/s/oneclick"), { params: Promise.resolve({ token: "oneclick" }) })).status, 404)
+  } finally {
+    globalThis.fetch = realFetch
+  }
 
   // Thousands of files with one name still make a ZIP quickly, and every name is different
   const { GET: archive } = await import("../app/api/export/route")

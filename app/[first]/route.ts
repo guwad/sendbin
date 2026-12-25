@@ -7,7 +7,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ first: s
   const { first } = await params;
   const page = await oldAddress(req, first);
   if (page) return page;
-  const destination = process.env.HOST_DATABASE_URL && (await followLink(first));
+  const destination = process.env.HOST_DATABASE_URL && (await followLink(first, req.method !== "HEAD"));
   return destination
     ? new Response(null, { status: 302, headers: { location: destination, "cache-control": "no-store" } })
     : deadLink(req);
