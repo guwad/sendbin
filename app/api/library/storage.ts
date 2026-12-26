@@ -907,6 +907,8 @@ export async function POST(
     if (format === "random") {
       const stem = share && !customSlug ? share : generateSlug("random", finalName);
       finalName = stem + path.extname(finalName);
+      // An ending such as ".exe/" gets past the first check and loses its slash here.
+      if (blocked(finalName, rules)) return error(415);
     }
     const shareExpiresAt =
       share && Number.isFinite(expiresMs) && expiresMs > 0

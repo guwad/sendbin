@@ -86,6 +86,11 @@ try {
     assert.equal((await POST(new Request(url + "?name=pic.jpg&compression=50&compressionFormat=png", {
       method: "POST", headers: { ...headers, "content-type": "image/jpeg" }, body: jpg,
     }))).status, 415)
+    // A random name takes over the ending, also from a name that only seems to have none
+    for (const name of ["tool.exe", "tool.exe/", "tool.exe//"])
+      assert.equal((await POST(new Request(url + "?name=" + encodeURIComponent(name), {
+        method: "POST", headers: { ...headers, "content-type": "text/plain" }, body: "x",
+      }))).status, 415, name)
     // Values that older upload configs may contain keep working
     const convert = async (query) => {
       const r = await POST(new Request(url + "?name=pic.jpg&format=name&" + query, {
