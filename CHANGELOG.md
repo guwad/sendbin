@@ -13,7 +13,7 @@ Versions follow [semantic versioning](https://semver.org). Anything you have to 
 **Fixes**
 
 - A backup folder that cannot be read for a moment, such as on a network drive, no longer makes the clean-up delete good backups
-- A full disk during a backup no longer restarts the server again and again
+- A full disk or a database restart during a backup no longer restarts the whole server
 - A large dashboard upload that was complete just when the server restarted no longer counts as saved without being there
 - Uploads that lost the connection right at the end are no longer sent a second time
 - An upload is refused when its folder was deleted in the meantime, instead of disappearing with it

@@ -138,6 +138,13 @@ export async function checkBackups({ base, cookie, tmp, cwd, email, password }: 
     await backupsSettled()
     assert.equal((await call()).body.running, null)
     fs.rmdirSync(blockedBy)
+    // The database restarts halfway. Any stray exception ends this process.
+    const { dumpTables } = await import("./tables")
+    const dump = dumpTables()
+    await dump.next()
+    await database().execute("select pg_terminate_backend(pid) from pg_stat_activity where pid <> pg_backend_pid() and state like 'idle in transaction%'")
+    await new Promise((done) => setTimeout(done, 200))
+    await assert.rejects(async () => { for await (const _ of dump); })
   } finally {
     fs.promises.readdir = readdir
     console.error = log

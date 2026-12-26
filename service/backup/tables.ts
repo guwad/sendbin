@@ -18,6 +18,8 @@ export const schemaLevel = () => journal().entries.length;
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 async function connect() {
   const client = new Client({ connectionString: process.env.HOST_DATABASE_URL });
+  // Without this, a database restart in the middle would stop the whole server. The running query fails by itself.
+  client.on("error", (error) => console.error("Database connection lost:", error.message));
   await client.connect();
   return client;
 }
