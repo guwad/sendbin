@@ -873,6 +873,24 @@ async function run() {
         const rows = async () => (await (await fetch(base, { headers })).json()) as { id: string; name: string; blob: string; type: string }[];
         const put = async (name: string, body: string, parent = "root") =>
           (await (await fetch(base + "?format=name&name=" + name + "&parent=" + parent, { method: "POST", headers, body })).json()).id as string;
+        // An upload whose folder goes to Trash just before it is saved is refused, not lost in there
+        {
+          const { exclusive } = await import("../app/api/library/storage");
+          const { withUser } = await import("../app/space");
+          await change({ action: "folder", ids: ["root"], value: "Leaving" });
+          const leaving = (await rows()).find((row) => row.name === "Leaving")!.id;
+          let release = () => {};
+          const held = withUser(process.env.HOST_OWNER_ID!, () => exclusive(() => new Promise<void>((done) => { release = done; })));
+          const trashing = change({ action: "trash", ids: [leaving] });
+          await new Promise((done) => setTimeout(done, 300));
+          const late = fetch(base + "?name=late.txt&parent=" + leaving, { method: "POST", headers, body: "late" });
+          await new Promise((done) => setTimeout(done, 300));
+          release();
+          await held;
+          assert.equal((await trashing).status, 200);
+          assert.equal((await late).status, 400);
+          await change({ action: "purge", ids: [leaving] });
+        }
         const { items: table } = await import("../db/schema");
         const { eq: is } = await import("drizzle-orm");
         const { database: store } = await import("../db/runtime");

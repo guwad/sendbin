@@ -797,12 +797,14 @@ export async function POST(
       );
     }
     const blob = staged?.hash ?? hash.digest("hex");
-    if (parent !== "root") {
+    const folderThere = async () => {
+      if (parent === "root") return true;
       const target = stored()
         ? await (await db()).getItem(currentUser(), parent)
         : (await read()).find((i) => i.id === parent);
-      if (target?.type !== "folder" || target.trash) return error();
-    }
+      return target?.type === "folder" && !target.trash;
+    };
+    if (!(await folderThere())) return error();
     held.push(blob);
     hold(path.join(dir(), blob));
     if (!fs.existsSync(path.join(dir(), blob)))
@@ -936,6 +938,8 @@ export async function POST(
         (limits?.bytes || limits?.files) &&
         overLimit(limits, await usage(), (await inUse([finalBlob])).has(finalBlob) ? 0 : finalSize);
       if (reason) return full(reason);
+      // The folder may have been deleted in the meantime. A file in it would never show up anywhere.
+      if (!(await folderThere())) return error();
       try {
         if (stored()) await (await db()).applyChanges(currentUser(), [item]);
         else save([item, ...(await read())]);
