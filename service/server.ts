@@ -1,9 +1,9 @@
 import multipart from "@fastify/multipart";
 import { HashStore } from "./hash-store";
 import { skipRest, webBody } from "./web-body";
-import { Server as TusServer } from "@tus/server";
+import { Server as TusServer, type Upload } from "@tus/server";
 import { database, identity, keyUser } from "../db/runtime";
-import { currentUser, withUser } from "../app/space";
+import { currentUser, instanceDir, withUser } from "../app/space";
 import { clearDeleted, removeAccount, removeUserFile, settleReport } from "./accounts";
 import { clearOldEvents, record } from "../db/events";
 import { clearRemoved } from "../db/items";
@@ -13,7 +13,7 @@ import { changeBackups, changeRestore, describeBackups, restoreProgress } from "
 import { changeStorage, describeStorage } from "./offload";
 import { act, clearStaging, describe, expireImports, receive, refusal, unreserve, type Scope } from "./import/jobs";
 import { AsyncLocalStorage } from "node:async_hooks";
-import Fastify from "fastify";
+import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest } from "fastify";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -280,15 +280,34 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
   fs.mkdirSync(tusDir, { recursive: true });
   const reserved = new Map<string, { owner: string; size: number }>();
   const activeCreate = new AsyncLocalStorage<string[]>();
+  const uploadOwner = (meta?: Record<string, string | null>) => meta?.owner || "";
+  /** Complete uploads that are being saved, and the last ones that were, for senders that lost the answer. */
+  const saving = new Map<string, Promise<void>>();
+  const saved = new Map<string, { owner: string; size: number; headers: Record<string, string> }>();
+  async function remember(upload: Upload, work: () => Promise<{ headers?: Record<string, string> }>) {
+    const result = work();
+    saving.set(upload.id, result.then(() => {}, () => {}));
+    try {
+      const { headers = {} } = await result;
+      if (saved.size >= 1000) saved.delete(saved.keys().next().value!);
+      saved.set(upload.id, { owner: uploadOwner(upload.metadata), size: upload.size!, headers });
+      return { headers };
+    } finally {
+      saving.delete(upload.id);
+    }
+  }
   const tusStore = new HashStore({
     directory: tusDir,
+    async kept(id) {
+      await saving.get(id);
+      return saved.has(id);
+    },
     onRemove: (id) => {
       const entry = reserved.get(id);
       reserved.delete(id);
       if (entry) unreserve(entry.owner, id);
     },
   });
-  const uploadOwner = (meta?: Record<string, string | null>) => meta?.owner || "";
   const unfinished = async () => {
     const found = [];
     for (const name of await fs.promises.readdir(tusDir)) {
@@ -318,6 +337,15 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
         unreserve(upload.owner, upload.id);
         await tusStore.remove(upload.id);
       }
+    // Half-written files that a restart left in a library. Nothing refers to them, and no limit counts them.
+    for (const library of await fs.promises.readdir(instanceDir()).catch(() => [])) {
+      if (!/^[a-f0-9]{64}$/.test(library)) continue;
+      const folder = path.join(instanceDir(), library);
+      for (const name of (await fs.promises.readdir(folder).catch(() => [])).filter((n) => /\.(part|comp)$/.test(n))) {
+        const info = await fs.promises.stat(path.join(folder, name)).catch(() => undefined);
+        if (info && info.mtimeMs < Date.now() - 86400000) await fs.promises.rm(path.join(folder, name), { force: true });
+      }
+    }
   };
   const sweeper = setInterval(() => void sweep().catch(() => {}), 3600000);
   sweeper.unref();
@@ -403,7 +431,7 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
       console.error("Upload failed:", error);
       return { status_code: 500, body: "Upload failed" };
     },
-    async onUploadFinish(_req, upload) {
+    onUploadFinish: (_req, upload) => remember(upload, async () => {
       const filePath = path.join(tusDir, upload.id);
       const meta = upload.metadata || {};
       if (meta.import) {
@@ -476,7 +504,7 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
           .rm(`${filePath}.json`, { force: true })
           .catch(() => {});
       }
-    },
+    }),
   });
 
   // Lives here because this process also receives uploads, so it can stop them first.
@@ -605,6 +633,18 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
     const user = await tusUser(req);
     if (!user) return reply.code(401).send();
     const { id } = req.params;
+    if (req.method === "HEAD") {
+      await saving.get(id);
+      const done = saved.get(id);
+      if (done?.owner === user)
+        return reply.headers({
+          "tus-resumable": "1.0.0",
+          "cache-control": "no-store",
+          "upload-offset": String(done.size),
+          "upload-length": String(done.size),
+          ...done.headers,
+        }).send();
+    }
     const upload = /^[a-zA-Z0-9_-]+$/.test(id)
       ? await tusStore.configstore.get(id).catch(() => undefined)
       : undefined;

@@ -1,4 +1,5 @@
 import { FileStore } from "@tus/file-store";
+import { ERRORS } from "@tus/server";
 import { createHash, type Hash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,11 +13,28 @@ const LEFTOVER = 128 * 1048576;
 export class HashStore extends FileStore {
   private running = new Map<string, { hash: Hash; bytes: number }>();
   private onRemove?: (id: string) => void;
+  private kept?: (id: string) => Promise<boolean>;
 
-  constructor(options: ConstructorParameters<typeof FileStore>[0] & { onRemove?: (id: string) => void }) {
-    const { onRemove, ...rest } = options;
+  constructor(options: ConstructorParameters<typeof FileStore>[0] & {
+    onRemove?: (id: string) => void;
+    /** Waits until a complete upload was dealt with and says whether it ended up in the library. */
+    kept?: (id: string) => Promise<boolean>;
+  }) {
+    const { onRemove, kept, ...rest } = options;
     super(rest);
     this.onRemove = onRemove;
+    this.kept = kept;
+  }
+
+  /** The sender takes a complete upload for a saved one. After a restart in between nobody would save it any more. */
+  async getUpload(id: string) {
+    const upload = await super.getUpload(id);
+    if (!this.kept || upload.size === undefined || upload.offset < upload.size) return upload;
+    // Saving starts right after the last byte, but not in the same moment.
+    await new Promise((next) => setImmediate(next));
+    if (await this.kept(id)) return upload;
+    await this.remove(id).catch(() => {});
+    throw ERRORS.FILE_NO_LONGER_EXISTS;
   }
 
   async write(...[readable, id, offset]: Parameters<FileStore["write"]>) {

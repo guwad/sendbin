@@ -411,7 +411,30 @@ async function run() {
       } finally {
         fs.promises.statfs = statfs;
       }
-      assert.equal((await chunk(1000, 8 * 1048576 - 1000)).status, 204, "Continues once there is room");
+      const lastPart = await chunk(1000, 8 * 1048576 - 1000);
+      assert.equal(lastPart.status, 204, "Continues once there is room");
+      // A sender that lost that answer hears that the file is there, instead of sending all of it again
+      const asked = await relay(longUpload.headers.get("location")!, { method: "HEAD", headers: tusHeaders });
+      assert.deepEqual([asked.status, asked.headers.get("upload-offset"), asked.headers.get("x-host-file-id")],
+        [200, String(8 * 1048576), lastPart.headers.get("x-host-file-id")]);
+      assert.equal((await relay(longUpload.headers.get("location")!, { method: "HEAD", headers: { "Tus-Resumable": "1.0.0" } })).status, 401);
+      // The server stopped between the last byte and saving. Claiming to have everything would lose the file.
+      const orphan = await relay("/api/tus", {
+        method: "POST", headers: { ...tusHeaders, "Upload-Length": "4", "Upload-Metadata": "filename " + Buffer.from("orphan.bin").toString("base64") },
+      });
+      const orphanAt = orphan.headers.get("location")!;
+      fs.writeFileSync(path.join(process.env.HOST_TUS_DIR!, orphanAt.split("/").pop()!), "data");
+      assert.equal((await relay(orphanAt, { method: "HEAD", headers: tusHeaders })).status, 410);
+      assert.equal((await relay(orphanAt, { method: "HEAD", headers: tusHeaders })).status, 404);
+      // The same for whole files: what was half written before a restart is cleared, what may still be arriving is not
+      const library = path.join(tmp, ".private-library", createHash("sha256").update(process.env.HOST_OWNER_ID!).digest("hex"));
+      for (const name of ["old.part", "old.comp", "new.part"]) fs.writeFileSync(path.join(library, name), "half");
+      for (const name of ["old.part", "old.comp"]) fs.utimesSync(path.join(library, name), new Date(0), new Date(0));
+      const afterRestart = createServer();
+      for (let i = 0; i < 50 && fs.existsSync(path.join(library, "old.comp")); i++) await new Promise((done) => setTimeout(done, 100));
+      await afterRestart.close();
+      assert.deepEqual(["old.part", "old.comp", "new.part"].map((name) => fs.existsSync(path.join(library, name))), [false, false, true]);
+      fs.rmSync(path.join(library, "new.part"));
       // Tus finish keeps 4xx reasons instead of turning them into 500, and client retry stops on taken slugs
       const finishTus = async (meta: Record<string, string>) => {
         const up = await relay("/api/tus", {
