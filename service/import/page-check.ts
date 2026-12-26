@@ -7,7 +7,7 @@ import { ZipFile } from "yazl"
 import { acceptLink, createLink, findLink } from "../../db/invites"
 import { itemByShare, listItems } from "../../db/items"
 import { followLink, shorten } from "../../db/links"
-import { database } from "../../db/runtime"
+import { closePool, database } from "../../db/runtime"
 import { links, user } from "../../db/schema"
 import { fixtures } from "./check"
 import { expireImports } from "./jobs"
@@ -109,6 +109,27 @@ export async function checkImportPage({ base, cookie, tmp }: { base: string; coo
   const twice = await zip({ "same-1.txt": "a", "same-2.txt": "b" })
   for (let at = twice.indexOf("same-2"); at >= 0; at = twice.indexOf("same-2")) twice.write("same-1", at)
   assert.equal((await mine("zip", twice)).refused, "That file could not be read.", "No paths on the server")
+  // The database goes away while the file is read
+  {
+    const { body: broken } = await call(member, "mine", { action: "begin" })
+    await send(member, broken.id, "source", "source", await zip({ "a.txt": "a" }))
+    const { statfs } = fs.promises
+    const databaseUrl = process.env.HOST_DATABASE_URL!
+    fs.promises.statfs = (async (...given: Parameters<typeof statfs>) => {
+      fs.promises.statfs = statfs
+      await closePool()
+      process.env.HOST_DATABASE_URL = "postgres://nobody:x@127.0.0.1:1/none"
+      return statfs(...given)
+    }) as typeof statfs
+    try {
+      const answer = await call(member, "mine", { action: "preview", id: broken.id, service: "zip" })
+      assert.equal(answer.body.message, "That file could not be read.")
+    } finally {
+      fs.promises.statfs = statfs
+      await closePool()
+      process.env.HOST_DATABASE_URL = databaseUrl
+    }
+  }
   const count = (await items()).length
 
   // Rules and limits
