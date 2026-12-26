@@ -51,7 +51,11 @@ class Folder implements Place {
     await fs.promises.rm(this.at(key), { force: true });
   }
   async *list(folder: string): AsyncGenerator<{ key: string; size: number }> {
-    const entries = await fs.promises.readdir(this.at(folder), { withFileTypes: true }).catch(() => []);
+    const entries = await fs.promises.readdir(this.at(folder), { withFileTypes: true }).catch((error) => {
+      // Anything else must not look like an empty folder, or cleaning up would remove backups that are still there.
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
     for (const entry of entries) {
       const key = folder + entry.name;
       if (entry.isDirectory()) yield* this.list(key + "/");

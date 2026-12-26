@@ -50,8 +50,13 @@ function start() {
       outcome = { error: readable(error, "The backup did not finish. It will be tried again.") };
     }
     // Read again, because the settings may have been changed in the meantime.
-    const now = settings();
-    if (now) savePrivate(FILE, { ...now, ...outcome, tried: Date.now() });
+    try {
+      const now = settings();
+      if (now) savePrivate(FILE, { ...now, ...outcome, tried: Date.now() });
+    } catch (error) {
+      // A full disk is a likely reason for both. It must not stop the whole server.
+      console.error("Could not save how the backup went:", (error as Error).message);
+    }
     running = undefined;
   })();
 }

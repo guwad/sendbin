@@ -110,6 +110,40 @@ export async function checkBackups({ base, cookie, tmp, cwd, email, password }: 
   assert.equal(last.times.length, 3)
   assert.equal(stored(), count - 1, "Unused data is cleaned up")
 
+  // A network drive that fails for a moment must not make a good backup look unfinished, because those are removed
+  const snapshotFolders = () => files(shelf).filter((file) => path.basename(file) === "index").map((file) => path.basename(path.dirname(file))).sort()
+  const newest = snapshotFolders().at(-1)!
+  const readdir = fs.promises.readdir
+  let failed = false
+  fs.promises.readdir = (async (at: string, how: any) => {
+    if (path.basename(String(at)) === newest && !failed) {
+      failed = true
+      throw Object.assign(Error("i/o error"), { code: "EIO" })
+    }
+    return readdir(at, how)
+  }) as unknown as typeof readdir
+  const log = console.error
+  console.error = () => {}
+  try {
+    await new Promise((done) => setTimeout(done, 1100))
+    await call({ action: "run" })
+    await backupsSettled()
+    assert.ok(failed)
+    assert.ok(snapshotFolders().includes(newest), "A backup that could not be read is kept")
+    assert.match((await call()).body.error, /tried again/)
+    // With a full disk the outcome cannot be saved either, and the server keeps running
+    const blockedBy = path.join(tmp, ".private-library", "backup.json.tmp")
+    fs.mkdirSync(blockedBy)
+    await call({ action: "run" })
+    await backupsSettled()
+    assert.equal((await call()).body.running, null)
+    fs.rmdirSync(blockedBy)
+  } finally {
+    fs.promises.readdir = readdir
+    console.error = log
+  }
+  await backUp()
+
   // The same install also backs up to a bucket, with the same key
   const fake = await fakeBucket()
   assert.equal((await call({ action: "save", kind: "bucket", bucket: fake.settings, every: 7, keep: 3 })).status, 200)
