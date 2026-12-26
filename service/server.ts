@@ -36,6 +36,15 @@ async function readJson(stream: AsyncIterable<Buffer>) {
   }
 }
 
+/** Errors we did not write ourselves can contain database queries and paths on the server. */
+function hideError(error: FastifyError, _req: FastifyRequest, reply: FastifyReply) {
+  const status = error.statusCode ?? 500;
+  if (status < 500) return reply.code(status).send({ message: error.message });
+  // The outer message of a failed query lists its values, such as names and password hashes.
+  console.error("Request failed:", (error.cause as Error | undefined)?.message ?? error.message);
+  return reply.code(status).send({ message: "Something went wrong" });
+}
+
 type Saved = { share?: string; id: string; embedMode?: string; extension: string };
 /** The address an uploader shows after a file is saved. */
 const linkFor = ({ share, id, embedMode, extension }: Saved, origin: string) =>
@@ -50,6 +59,7 @@ const linkFor = ({ share, id, embedMode, extension }: Saved, origin: string) =>
  */
 export function createFilesServer() {
   const server = Fastify({ logger: false });
+  server.setErrorHandler(hideError);
   server.options("/raw/:token", async (_req, reply) =>
     reply
       .code(204)
@@ -102,6 +112,7 @@ export function createFilesServer() {
 /** After a restore the whole app starts again, so nothing keeps working with the old secret. */
 export function createServer({ restart = () => {} }: { restart?: () => void } = {}) {
   const server = Fastify({ logger: false });
+  server.setErrorHandler(hideError);
   const users = new WeakMap<object, string>();
   /** Runs a request inside the library of the user it was authenticated as. */
   const asUser = <T>(req: { raw: object }, work: () => T) =>

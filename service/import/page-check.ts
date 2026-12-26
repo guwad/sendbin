@@ -106,6 +106,9 @@ export async function checkImportPage({ base, cookie, tmp }: { base: string; coo
   assert.ok(!fs.existsSync(path.join(tmp, ".private-library", "imports", "evil.txt")))
   assert.match((await mine("zip", await zip({ "link.txt": "/etc/passwd" }, 0o120777))).lines!, /Added 0 files/)
   assert.match((await mine("zip", Buffer.from("not a zip"))).refused!, /not a ZIP/)
+  const twice = await zip({ "same-1.txt": "a", "same-2.txt": "b" })
+  for (let at = twice.indexOf("same-2"); at >= 0; at = twice.indexOf("same-2")) twice.write("same-1", at)
+  assert.equal((await mine("zip", twice)).refused, "That file could not be read.", "No paths on the server")
   const count = (await items()).length
 
   // Rules and limits

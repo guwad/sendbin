@@ -208,7 +208,9 @@ export async function act(owner: string, scope: Scope, data: Record<string, any>
     } catch (error) {
       clearStaging(job)
       jobs.delete(slot)
-      return fail(400, error instanceof SyntaxError ? "That file could not be read." : (error as Error).message)
+      // Errors with a code come from Node.js and can contain paths on the server.
+      const foreign = error instanceof SyntaxError || !!(error as NodeJS.ErrnoException).code
+      return fail(400, foreign ? "That file could not be read." : (error as Error).message)
     }
   }
 

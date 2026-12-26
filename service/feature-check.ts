@@ -4,7 +4,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { eq } from "drizzle-orm"
 import { itemByShare } from "../db/items"
-import { auth, database, keyUser } from "../db/runtime"
+import { auth, closePool, database, keyUser } from "../db/runtime"
 import { events, items, links, reports as reportRows, session, user } from "../db/schema"
 import { createFilesServer } from "./server"
 
@@ -161,6 +161,21 @@ export async function checkFeatures({ base, cookie, tmp }: { base: string; cooki
     } finally {
       if (prevIpHeader === undefined) delete process.env.HOST_IP_HEADER
       else process.env.HOST_IP_HEADER = prevIpHeader
+    }
+    // Visitors do not get to see queries or paths when something breaks
+    const databaseUrl = process.env.HOST_DATABASE_URL!
+    const report = console.error
+    await closePool()
+    process.env.HOST_DATABASE_URL = "postgres://nobody:x@127.0.0.1:1/none"
+    console.error = () => {}
+    try {
+      const broken = await fetch(at + "/raw/" + shared.share)
+      assert.equal(broken.status, 500)
+      assert.doesNotMatch(await broken.text(), /select|query|127\.0\.0\.1/i)
+    } finally {
+      console.error = report
+      await closePool()
+      process.env.HOST_DATABASE_URL = databaseUrl
     }
     for (const url of ["/", "/login", "/raw/" + locked, "/raw/nothing-here", "/api/library", "/api/auth/get-session"])
       assert.equal((await fetch(at + url, { headers: { cookie } })).status, 404, url)
