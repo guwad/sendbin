@@ -633,24 +633,42 @@ export function createServer({ restart = () => {} }: { restart?: () => void } = 
     const user = await tusUser(req);
     if (!user) return reply.code(401).send();
     const { id } = req.params;
-    if (req.method === "HEAD") {
+    /** Answers a sender that asks about an upload that was saved. */
+    const known = async () => {
+      if (req.method !== "HEAD") return false;
       await saving.get(id);
       const done = saved.get(id);
-      if (done?.owner === user)
-        return reply.headers({
-          "tus-resumable": "1.0.0",
-          "cache-control": "no-store",
-          "upload-offset": String(done.size),
-          "upload-length": String(done.size),
-          ...done.headers,
-        }).send();
-    }
+      if (done?.owner !== user) return false;
+      reply.headers({
+        "tus-resumable": "1.0.0",
+        "cache-control": "no-store",
+        "upload-offset": String(done.size),
+        "upload-length": String(done.size),
+        ...done.headers,
+      });
+      return true;
+    };
+    if (await known()) return reply.send();
     const upload = /^[a-zA-Z0-9_-]+$/.test(id)
       ? await tusStore.configstore.get(id).catch(() => undefined)
       : undefined;
     // Same answer as an upload that does not exist.
     if (!upload || uploadOwner(upload.metadata) !== user)
-      return reply.code(404).send();
+      return (await known()) ? reply.send() : reply.code(404).send();
+    if (req.method === "HEAD") {
+      const version = req.headers["tus-resumable"];
+      const result = await withUser(user, () => tus.handleWeb(new Request("http://localhost" + req.raw.url, {
+        method: "HEAD",
+        headers: typeof version === "string" ? { "tus-resumable": version } : {},
+      })));
+      // The last piece may have been saved while this waited for it. Its data has moved by then.
+      if (await known()) return reply.send();
+      reply.code(result.status);
+      result.headers.forEach((value, name) => {
+        if (name !== "content-length" && name !== "connection") reply.header(name, value);
+      });
+      return reply.send();
+    }
     reply.hijack();
     try {
       await withUser(user, () => tus.handle(req.raw, reply.raw));

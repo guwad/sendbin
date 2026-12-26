@@ -418,6 +418,24 @@ async function run() {
       assert.deepEqual([asked.status, asked.headers.get("upload-offset"), asked.headers.get("x-host-file-id")],
         [200, String(8 * 1048576), lastPart.headers.get("x-host-file-id")]);
       assert.equal((await relay(longUpload.headers.get("location")!, { method: "HEAD", headers: { "Tus-Resumable": "1.0.0" } })).status, 401);
+      // Also when it asks while the last piece is still arriving or being saved. Nobody else gets to know.
+      for (let i = 0; i < 40; i++) {
+        const size = 3000000 + i;
+        const made = await relay("/api/tus", { method: "POST", headers: { ...tusHeaders, "Upload-Length": String(size) } });
+        const at = made.headers.get("location")!;
+        const ask = async () => {
+          const { status, headers: said } = await relay(at, { method: "HEAD", headers: tusHeaders });
+          return [status, said.get("upload-offset") === String(size) ? said.get("x-host-file-id") : "part"];
+        };
+        const sending = relay(at, { method: "PATCH", body: Buffer.alloc(size, i + 1),
+          headers: { ...tusHeaders, "Content-Type": "application/offset+octet-stream", "Upload-Offset": "0" } });
+        await new Promise((done) => setTimeout(done, i / 2));
+        const answers = await Promise.all([ask(), ask()]);
+        const file = (await sending).headers.get("x-host-file-id");
+        assert.ok(file);
+        for (const [status, got] of answers) assert.ok(status === 200 && (got === "part" || got === file), status + " " + got);
+        assert.deepEqual(await ask(), [200, file]);
+      }
       // The server stopped between the last byte and saving. Claiming to have everything would lose the file.
       const orphan = await relay("/api/tus", {
         method: "POST", headers: { ...tusHeaders, "Upload-Length": "4", "Upload-Metadata": "filename " + Buffer.from("orphan.bin").toString("base64") },
@@ -687,6 +705,8 @@ async function run() {
           body: "mine",
         });
         assert.equal(finished.status, 204);
+        const asks = async (who: string) => (await fetch(spoofed, { method: "HEAD", headers: { cookie: who, "Tus-Resumable": "1.0.0" } })).status;
+        assert.deepEqual([await asks(otherCookie), await asks(cookie)], [200, 404], "Only the sender hears that it was saved");
         assert.equal((await list(headers)).length, count);
         assert.ok((await list(other)).some((row) => row.id === finished.headers.get("x-host-file-id")));
 
