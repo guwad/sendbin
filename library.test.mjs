@@ -91,6 +91,12 @@ try {
       assert.equal((await POST(new Request(url + "?name=" + encodeURIComponent(name), {
         method: "POST", headers: { ...headers, "content-type": "text/plain" }, body: "x",
       }))).status, 415, name)
+    // Windows and some browsers drop dots and spaces at the end, which brings the blocked ending back
+    const named = async (name) => (await POST(new Request(url + "?format=name&name=" + encodeURIComponent(name), {
+      method: "POST", headers: { ...headers, "content-type": "text/plain" }, body: "x",
+    }))).status
+    for (const name of ["tool.exe.", "TOOL.EXE. .", "tool.exe/", "tool.exe\\", "tool.exe./"]) assert.equal(await named(name), 415, name)
+    for (const name of ["about.exe.txt", "exe", "Wait....", "my.exe notes", "archive.tar.gz"]) assert.equal(await named(name), 200, name)
     // Values that older upload configs may contain keep working
     const convert = async (query) => {
       const r = await POST(new Request(url + "?name=pic.jpg&format=name&" + query, {

@@ -84,12 +84,9 @@ export function policy(): {
   };
 }
 export function blocked(name: string, rules = policy()) {
-  return rules.blocked.some((ext) =>
-    name
-      .trim()
-      .toLowerCase()
-      .endsWith("." + ext),
-  );
+  // Systems and browsers drop these at the end when they save a file, and "tool.exe." becomes "tool.exe" again.
+  const saved = name.replace(/(?<![\s./\\])[\s./\\]+$/, "").toLowerCase();
+  return rules.blocked.some((ext) => saved.endsWith("." + ext));
 }
 async function dashboardItems(items: Item[]) {
   const names = stored()
@@ -798,11 +795,17 @@ export async function POST(
     }
     const blob = staged?.hash ?? hash.digest("hex");
     const folderThere = async () => {
-      if (parent === "root") return true;
-      const target = stored()
-        ? await (await db()).getItem(currentUser(), parent)
-        : (await read()).find((i) => i.id === parent);
-      return target?.type === "folder" && !target.trash;
+      // Only the deleted folder itself is marked, not the ones inside it.
+      const seen = new Set<string>();
+      for (let at = parent; at !== "root"; ) {
+        const folder = stored()
+          ? await (await db()).getItem(currentUser(), at)
+          : (await read()).find((i) => i.id === at);
+        if (folder?.type !== "folder" || folder.trash || seen.has(at)) return false;
+        seen.add(at);
+        at = folder.parent;
+      }
+      return true;
     };
     if (!(await folderThere())) return error();
     held.push(blob);
@@ -909,7 +912,7 @@ export async function POST(
     if (format === "random") {
       const stem = share && !customSlug ? share : generateSlug("random", finalName);
       finalName = stem + path.extname(finalName);
-      // An ending such as ".exe/" gets past the first check and loses its slash here.
+      // Checked again, because the ending is taken from the name in another way here.
       if (blocked(finalName, rules)) return error(415);
     }
     const shareExpiresAt =

@@ -933,6 +933,16 @@ async function run() {
           assert.equal((await trashing).status, 200);
           assert.equal((await late).status, 400);
           await change({ action: "purge", ids: [leaving] });
+          // The same for a folder inside the one that was deleted
+          await change({ action: "folder", ids: ["root"], value: "Outer" });
+          const outer = (await rows()).find((row) => row.name === "Outer")!.id;
+          await change({ action: "folder", ids: [outer], value: "Inner" });
+          const inner = (await rows()).find((row) => row.name === "Inner")!.id;
+          const into = () => fetch(base + "?name=deep.txt&parent=" + inner, { method: "POST", headers, body: "deep" });
+          assert.equal((await into()).status, 200);
+          await change({ action: "trash", ids: [outer] });
+          assert.equal((await into()).status, 400);
+          await change({ action: "purge", ids: [outer] });
         }
         const { items: table } = await import("../db/schema");
         const { eq: is } = await import("drizzle-orm");
