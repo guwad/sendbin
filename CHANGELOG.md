@@ -6,17 +6,18 @@ Versions follow [semantic versioning](https://semver.org). Anything you have to 
 
 **Security**
 
-- Blocked file types can no longer be uploaded with a slash behind the ending
-- Resetting a password also stops somebody who signs in with the old one at that very moment
+- Blocked file types can no longer be uploaded with a slash or a dot behind the ending
+- Resetting a password also stops sign-ins with the old one that are not finished yet, such as one that waits for an authenticator code
 - Visitors and members no longer see database queries or paths on the server when something breaks
 
 **Fixes**
 
-- A backup folder that cannot be read for a moment, such as on a network drive, no longer makes the clean-up delete good backups
-- A full disk or a database restart during a backup no longer restarts the whole server
+- A backup folder that cannot be read or found for a moment, such as on a network drive, no longer makes the clean-up delete good backups
+- A full disk during a backup, or a database restart during a backup or an upload, no longer restarts the whole server
+- A failed backup is shown as failed, also when the disk is too full to save that
 - A large dashboard upload that was complete just when the server restarted no longer counts as saved without being there
 - Uploads that lost the connection right at the end are no longer sent a second time
-- An upload is refused when its folder was deleted in the meantime, instead of disappearing with it
+- An upload is refused when its folder, or one around it, was deleted in the meantime, instead of disappearing with it
 - Half-written files that a restart left behind are cleared after a day
 
 ## 1.0.3
