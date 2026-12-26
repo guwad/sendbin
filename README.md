@@ -49,7 +49,7 @@ Set `HOST_URL=https://files.example.com` in `.env` and run `docker compose up -d
 | `HOST_URL` | The address people open. Required. |
 | `HOST_LISTEN` | Where Sendbin listens. `3481` opens it to your whole network. |
 | `HOST_ALLOWED_DOMAINS` | More domains that links may use, separated by commas. |
-| `HOST_IP_HEADER` | A header your proxy always overwrites with the visitor's address, such as `cf-connecting-ip` behind Cloudflare. Sign-in limits then apply to each visitor. Never name a header that visitors can set themselves. |
+| `HOST_IP_HEADER` | A header your proxy always overwrites with the visitor's address, such as `cf-connecting-ip` behind Cloudflare, or `x-forwarded-for` with the Caddy set-up above. Limits on sign-ins and link passwords then apply to each visitor. Without it, videos and music with a view limit stop early, because every piece a player asks for counts as a view. Never name a header that visitors can set themselves. |
 | `HOST_FILES_URL` | A separate address for shared files. See below. |
 | `HOST_BACKUP_FOLDER` | A folder for backups. `data/backup` by default. |
 | `HOST_SHAREX_ORIGIN` | An HTTPS address that skips your proxy, for ShareX files over the proxy's size limit. |

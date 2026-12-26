@@ -2,6 +2,23 @@
 
 Versions follow [semantic versioning](https://semver.org). Anything you have to do by hand when updating is listed under **Before you update**.
 
+## Unreleased
+
+**Security**
+
+- Blocked file types can no longer be uploaded with a slash behind the ending
+- Resetting a password also stops somebody who signs in with the old one at that very moment
+- Visitors and members no longer see database queries or paths on the server when something breaks
+
+**Fixes**
+
+- A backup folder that cannot be read for a moment, such as on a network drive, no longer makes the clean-up delete good backups
+- A full disk during a backup no longer restarts the server again and again
+- A large dashboard upload that was complete just when the server restarted no longer counts as saved without being there
+- Uploads that lost the connection right at the end are no longer sent a second time
+- An upload is refused when its folder was deleted in the meantime, instead of disappearing with it
+- Half-written files that a restart left behind are cleared after a day
+
 ## 1.0.3
 
 **Before you update**
