@@ -808,7 +808,18 @@ async function run() {
         assert.equal((await use(newer, { password: "replacement-2" })).status, 200);
         assert.equal((await fetch(base, { headers: { cookie: cookieOf(again) } })).status, 401);
         assert.equal((await signIn(login)).status, 401);
-        const fresh = cookieOf(await signIn({ ...login, password: "replacement-2" }));
+        // Somebody who signs in with the old password at that very moment does not stay signed in
+        const last = (await (await act(sessionHeaders, { action: "reset", id: person.id })).json()).url;
+        const hashing = (await auth()!.$context).password;
+        const verify = hashing.verify;
+        hashing.verify = async (given) => {
+          hashing.verify = verify;
+          const right = await verify(given);
+          assert.equal((await use(last, { password: "replacement-3" })).status, 200);
+          return right;
+        };
+        assert.equal((await signIn({ ...login, password: "replacement-2" })).status, 401);
+        const fresh = cookieOf(await signIn({ ...login, password: "replacement-3" }));
 
         // Deleting removes files, links, keys and running uploads, and nothing brings them back
         const tusHead = { cookie: fresh, "Tus-Resumable": "1.0.0" };

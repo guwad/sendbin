@@ -4,7 +4,7 @@ import { passkey } from "@better-auth/passkey"
 import { twoFactor } from "better-auth/plugins/two-factor"
 import { betterAuth } from "better-auth"
 import { APIError, createAuthMiddleware } from "better-auth/api"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import type { PgDatabase } from "drizzle-orm/pg-core"
 import { record, type Kind } from "./events"
@@ -69,13 +69,24 @@ export function createAuth(
       },
       session: {
         create: {
-          before: async (session) => {
+          before: async (session, ctx) => {
             const [row] = await db
               .select({ disabled: schema.user.disabled, pending: schema.user.pending })
               .from(schema.user)
               .where(eq(schema.user.id, session.userId))
             if (row?.disabled)
               throw new APIError("FORBIDDEN", { message: row.pending ? "Account pending" : "Account disabled" })
+            // Checking a password takes a moment. If it was replaced meanwhile, the old one must not open a session any more.
+            if (ctx?.path !== "/sign-in/email") return
+            const [login] = await db
+              .select({ hash: schema.account.password, changed: schema.account.updatedAt })
+              .from(schema.account)
+              .where(and(eq(schema.account.userId, session.userId), eq(schema.account.providerId, "credential")))
+            if (
+              login?.hash && Date.now() - login.changed.getTime() < 60000 &&
+              !(await ctx.context.password.verify({ hash: login.hash, password: String(ctx.body?.password) }))
+            )
+              throw new APIError("UNAUTHORIZED", { message: "Invalid email or password" })
           },
         },
       },
