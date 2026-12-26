@@ -2,7 +2,7 @@ import { and, eq, gt, isNull, ne } from "drizzle-orm"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { createAuth } from "./auth"
 import { auth, database } from "./runtime"
-import { account, apikey, invites, passkey, user } from "./schema"
+import { account, apikey, invites, passkey, user, verification } from "./schema"
 
 const digest = (token: string) => createHash("sha256").update(token).digest("hex")
 const usable = (token: string) =>
@@ -72,6 +72,8 @@ export async function acceptLink(
       await internalAdapter.deleteUserSessions(invite.userId)
       // A reset means someone lost control of the account, so every other way in ends too.
       await db.delete(passkey).where(eq(passkey.userId, invite.userId))
+      // Sign-ins with the old password that wait for an authenticator code, and devices that may skip it.
+      await db.delete(verification).where(eq(verification.value, invite.userId))
       await db.delete(apikey).where(eq(apikey.referenceId, invite.userId))
       await db.delete(account).where(and(eq(account.userId, invite.userId), ne(account.providerId, "credential")))
       return { status: 200 }

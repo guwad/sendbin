@@ -853,6 +853,8 @@ async function run() {
         assert.equal((await signIn(login)).status, 401);
         // Somebody who signs in with the old password at that very moment does not stay signed in
         const last = (await (await act(sessionHeaders, { action: "reset", id: person.id })).json()).url;
+        // The password is an old one, as it is outside of a test
+        await (await import("../db/runtime")).database().execute("update accounts set updated_at = now() - interval '1 day'");
         const hashing = (await auth()!.$context).password;
         const verify = hashing.verify;
         hashing.verify = async (given) => {
@@ -1247,6 +1249,14 @@ async function run() {
         jar.clear();
         assert.ok((await postAuth("sign-in/email", {email,password:pw})).twoFactorRedirect);
         assert.deepEqual(await kinds(), [], "Not signed in before the second step");
+        // A reset also ends a sign-in with the old password that still waits for its second step
+        const { acceptLink, createLink } = await import("../db/invites");
+        const again = await createLink({ createdBy: process.env.HOST_OWNER_ID!, userId: process.env.HOST_OWNER_ID!, days: 1 });
+        assert.equal((await acceptLink(again.split("/").pop()!, { password: pw })).status, 200);
+        await assert.rejects(postAuth("two-factor/verify-backup-code", {code:setup.backupCodes[1]}), /status 401/);
+        jar.clear();
+        assert.ok((await postAuth("sign-in/email", {email,password:pw})).twoFactorRedirect);
+        await kinds();
         await postAuth("two-factor/verify-backup-code", {code:setup.backupCodes[0]});
         assert.deepEqual(await kinds(), ["signin"]);
         await postAuth("two-factor/disable", {password:pw});
