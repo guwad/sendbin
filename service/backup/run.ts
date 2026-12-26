@@ -152,7 +152,7 @@ export async function backUp(place: Place, master: Buffer, keep: number, progres
     };
     const body = Buffer.from(JSON.stringify(manifest));
     await place.put(root + "index", seal(master, root + "index", Readable.from([body])), sealedSize(body.length));
-    await prune(place, master, keep);
+    await prune(place, master, keep, stamp);
     return {
       added,
       files: files.size,
@@ -167,8 +167,11 @@ export async function backUp(place: Place, master: Buffer, keep: number, progres
 }
 
 /** Removes old backups, then files that no remaining backup needs. */
-async function prune(place: Place, master: Buffer, keep: number) {
-  const kept = new Set((await snapshots(place)).slice(0, keep));
+async function prune(place: Place, master: Buffer, keep: number, latest: string) {
+  const found = await snapshots(place);
+  // A place that is away for a moment can look empty. Everything in it would count as old.
+  if (!found.includes(latest)) throw Error("The new backup is not listed");
+  const kept = new Set(found.slice(0, keep));
   const old: string[] = [];
   for await (const { key } of place.list("snapshots/")) if (!kept.has(key.split("/")[1])) old.push(key);
   if (!old.length) return;

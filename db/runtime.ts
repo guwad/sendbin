@@ -24,6 +24,8 @@ function connect() {
   const made = new Pool({ connectionString: process.env.HOST_DATABASE_URL })
   // Without this, a database restart would stop Host. The pool opens a new connection by itself.
   made.on("error", (error) => console.error("Database connection lost:", error.message))
+  // The pool does not listen while a connection is used for several steps in a row. The running step fails by itself.
+  made.on("connect", (client) => client.on("error", () => {}))
   return made
 }
 export function database() {

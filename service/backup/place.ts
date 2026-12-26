@@ -50,15 +50,15 @@ class Folder implements Place {
   async remove(key: string) {
     await fs.promises.rm(this.at(key), { force: true });
   }
-  async *list(folder: string): AsyncGenerator<{ key: string; size: number }> {
+  async *list(folder: string, inside = false): AsyncGenerator<{ key: string; size: number }> {
     const entries = await fs.promises.readdir(this.at(folder), { withFileTypes: true }).catch((error) => {
       // Anything else must not look like an empty folder, or cleaning up would remove backups that are still there.
-      if (error.code === "ENOENT") return [];
+      if (error.code === "ENOENT" && !inside) return [];
       throw error;
     });
     for (const entry of entries) {
       const key = folder + entry.name;
-      if (entry.isDirectory()) yield* this.list(key + "/");
+      if (entry.isDirectory()) yield* this.list(key + "/", true);
       else if (entry.name.endsWith(".part")) {
         // Left behind when a backup was interrupted. A newer one may still be written.
         const { mtimeMs } = await fs.promises.stat(this.at(key)).catch(() => ({ mtimeMs: Date.now() }));

@@ -21,9 +21,11 @@ type Settings = {
   times?: number[];
 };
 const FILE = "backup.json";
+/** How the last backup went, while that could not be saved. */
+let unsaved: Partial<Settings> | undefined;
 function settings(): Settings | undefined {
   try {
-    return JSON.parse(fs.readFileSync(path.join(instanceDir(), FILE), "utf8"));
+    return { ...JSON.parse(fs.readFileSync(path.join(instanceDir(), FILE), "utf8")), ...unsaved };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
@@ -51,8 +53,10 @@ function start() {
     }
     // Read again, because the settings may have been changed in the meantime.
     try {
+      unsaved = { ...outcome, tried: Date.now() };
       const now = settings();
-      if (now) savePrivate(FILE, { ...now, ...outcome, tried: Date.now() });
+      if (now) savePrivate(FILE, now);
+      unsaved = undefined;
     } catch (error) {
       // A full disk is a likely reason for both. It must not stop the whole server.
       console.error("Could not save how the backup went:", (error as Error).message);
@@ -63,10 +67,15 @@ function start() {
 
 /** Starts a backup when one is due. A failed one is tried again after an hour. */
 function check() {
-  const chosen = settings();
-  if (!chosen?.every || running) return;
-  const due = (chosen.last?.at ?? 0) + chosen.every * 86400000 - 300000;
-  if (Date.now() >= due && !(chosen.error && Date.now() < (chosen.tried ?? 0) + 3600000)) start();
+  try {
+    const chosen = settings();
+    if (!chosen?.every || running) return;
+    const due = (chosen.last?.at ?? 0) + chosen.every * 86400000 - 300000;
+    if (Date.now() >= due && !(chosen.error && Date.now() < (chosen.tried ?? 0) + 3600000)) start();
+  } catch (error) {
+    // Nobody waits for this, so it would stop the whole server.
+    console.error("Could not look for a due backup:", (error as Error).message);
+  }
 }
 export function startBackups() {
   for (const name of fs.existsSync(instanceDir()) ? fs.readdirSync(instanceDir()) : [])
@@ -122,6 +131,7 @@ export async function changeBackups(data: Record<string, any>) {
     }
     const { error: _, ...now } = settings() ?? ({} as Partial<Settings>);
     savePrivate(FILE, { ...now, destination, key, every: data.every, keep: data.keep });
+    unsaved = undefined;
     return answer(chosen ? {} : { key });
   }
   if (!chosen) return fail(400, "Choose where backups go first.");

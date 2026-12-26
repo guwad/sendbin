@@ -9,7 +9,7 @@ import { listItems } from "../../db/items"
 import { auth, closePool, database } from "../../db/runtime"
 import { user } from "../../db/schema"
 import { fakeBucket } from "../bucket-check"
-import { backupsSettled } from "./jobs"
+import { backupsSettled, startBackups } from "./jobs"
 import { newRecoveryKey, open, readRecoveryKey, seal, sealedSize } from "./seal"
 
 const origin = "http://localhost:3481"
@@ -112,32 +112,62 @@ export async function checkBackups({ base, cookie, tmp, cwd, email, password }: 
 
   // A network drive that fails for a moment must not make a good backup look unfinished, because those are removed
   const snapshotFolders = () => files(shelf).filter((file) => path.basename(file) === "index").map((file) => path.basename(path.dirname(file))).sort()
-  const newest = snapshotFolders().at(-1)!
   const readdir = fs.promises.readdir
-  let failed = false
+  let failing: { name: string; code: string } | undefined
   fs.promises.readdir = (async (at: string, how: any) => {
-    if (path.basename(String(at)) === newest && !failed) {
-      failed = true
-      throw Object.assign(Error("i/o error"), { code: "EIO" })
+    if (path.basename(String(at)) === failing?.name) {
+      const { code } = failing
+      failing = undefined
+      throw Object.assign(Error("i/o error"), { code })
     }
     return readdir(at, how)
   }) as unknown as typeof readdir
   const log = console.error
   console.error = () => {}
   try {
+    // Some drives say that a folder is not there while they are away
+    for (const [name, code] of [["", "EIO"], ["", "ENOENT"], ["snapshots", "ENOENT"]]) {
+      const before = snapshotFolders()
+      failing = { name: name || before.at(-1)!, code }
+      await new Promise((done) => setTimeout(done, 1100))
+      await call({ action: "run" })
+      await backupsSettled()
+      assert.equal(failing, undefined)
+      assert.deepEqual(snapshotFolders().filter((stamp) => before.includes(stamp)), before, "Backups are kept when a folder could not be read")
+      assert.match((await call()).body.error, /tried again/)
+    }
     await new Promise((done) => setTimeout(done, 1100))
     await call({ action: "run" })
     await backupsSettled()
-    assert.ok(failed)
-    assert.ok(snapshotFolders().includes(newest), "A backup that could not be read is kept")
-    assert.match((await call()).body.error, /tried again/)
+    assert.equal((await call()).body.error, undefined)
     // With a full disk the outcome cannot be saved either, and the server keeps running
     const blockedBy = path.join(tmp, ".private-library", "backup.json.tmp")
     fs.mkdirSync(blockedBy)
+    failing = { name: "files", code: "EIO" }
     await call({ action: "run" })
     await backupsSettled()
-    assert.equal((await call()).body.running, null)
+    const unsaved = (await call()).body
+    assert.equal(unsaved.running, null)
+    assert.match(unsaved.error, /tried again/, "The failure is shown, and the next try waits")
     fs.rmdirSync(blockedBy)
+    await backUp()
+    // Settings that cannot be read do not stop the server when the next backup is looked for
+    const file = path.join(tmp, ".private-library", "backup.json")
+    const kept = fs.readFileSync(file)
+    const { setTimeout: later, setInterval: often } = globalThis
+    const due: (() => void)[] = []
+    globalThis.setTimeout = globalThis.setInterval = ((work: () => void) => (due.push(work), { unref() {} })) as any
+    try {
+      startBackups()
+    } finally {
+      Object.assign(globalThis, { setTimeout: later, setInterval: often })
+    }
+    fs.writeFileSync(file, "")
+    try {
+      for (const work of due) assert.doesNotThrow(work)
+    } finally {
+      fs.writeFileSync(file, kept)
+    }
     // The database restarts halfway. Any stray exception ends this process.
     const { dumpTables } = await import("./tables")
     const dump = dumpTables()
@@ -145,6 +175,13 @@ export async function checkBackups({ base, cookie, tmp, cwd, email, password }: 
     await database().execute("select pg_terminate_backend(pid) from pg_stat_activity where pid <> pg_backend_pid() and state like 'idle in transaction%'")
     await new Promise((done) => setTimeout(done, 200))
     await assert.rejects(async () => { for await (const _ of dump); })
+    // The same while a change is being saved
+    await assert.rejects(database().transaction(async (tx) => {
+      await tx.execute("select 1")
+      await database().execute("select pg_terminate_backend(pid) from pg_stat_activity where pid <> pg_backend_pid() and state like 'idle in transaction%'")
+      await new Promise((done) => setTimeout(done, 200))
+      await tx.execute("select 1")
+    }))
   } finally {
     fs.promises.readdir = readdir
     console.error = log
